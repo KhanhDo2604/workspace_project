@@ -22,6 +22,7 @@ import {
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import mongoSanitizer from "express-mongo-sanitize";
+import { requireUser } from "./middleware/auth.middleware.js";
 
 dotenv.config(); // Load environment variables from .env file
 
@@ -111,9 +112,9 @@ app.use(mongoSanitizer());
 
 // Register REST API routes
 app.use("/api/auth", authLimiter, authRouter);
-app.use("/api/chat", chatRouter);
-app.use("/api/user", userRouter);
-app.use("/api/project", projectRouter);
+app.use("/api/chat", requireUser, chatRouter);
+app.use("/api/user", requireUser, userRouter);
+app.use("/api/project", requireUser, projectRouter);
 
 const server = http.createServer(app);
 const io = new Server(server, {

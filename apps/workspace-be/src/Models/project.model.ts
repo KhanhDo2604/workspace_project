@@ -1,4 +1,7 @@
-import mongoose from "mongoose";
+import mongoose, {
+  type HydratedDocument,
+  type InferSchemaType,
+} from "mongoose";
 
 const Schema = mongoose.Schema;
 
@@ -10,4 +13,6 @@ const projectSchema = new Schema({
   color: { type: String, default: "" },
 });
 
+export type Project = InferSchemaType<typeof projectSchema>;
+export type ProjectDocument = HydratedDocument<Project>;
 export default mongoose.model("Project", projectSchema, "Project");

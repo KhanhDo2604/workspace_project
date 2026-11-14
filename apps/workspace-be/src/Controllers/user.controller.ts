@@ -5,6 +5,9 @@ import {
   getUserTasks,
   updateUserAvatar,
 } from "../Services/user.service.js";
+import { getCurrentUser } from "../middleware/auth.middleware.js";
+import { isObjectId } from "../middleware/project-access.middleware.js";
+import projectModel from "../Models/project.model.js";
 
 /**
  * Retrieve user information by user ID.
@@ -15,14 +18,32 @@ import {
  */
 export const getUserController = async (req: Request, res: Response) => {
   try {
+    const currentUser = getCurrentUser(req);
     const { id } = req.params;
+
+    if (!isObjectId(id)) {
+      res.status(404).json({ message: "User not found" });
+      return;
+    }
+
+    const canView =
+      currentUser._id.equals(id) ||
+      (await projectModel.exists({
+        participants: { $all: [currentUser._id, id] },
+      }));
+
+    if (!canView) {
+      res.status(404).json({ message: "User not found" });
+      return;
+    }
 
     const user = await getUserById((id as string) || "");
     if (!user) {
-      return res.status(404).json({ message: "User not found" });
+      res.status(404).json({ message: "User not found" });
+      return;
     }
 
-    return res.status(200).json(user);
+    res.status(200).json(user);
   } catch (error) {
     console.error("Error fetching user:", error);
     return res.status(500).json({ message: "Internal server error" });
@@ -38,14 +59,15 @@ export const getUserController = async (req: Request, res: Response) => {
  */
 export const changeUserNameController = async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
+    const user = getCurrentUser(req);
+    const userId = user._id.toString();
     const { newName } = req.body;
 
     if (!userId) {
       return res.status(401).json({ message: "Invalid param" });
     }
 
-    const data = await changeUserName(userId as string, newName);
+    const data = await changeUserName(userId, newName);
     if (!data.user) {
       return res.status(404).json({ message: "User not found" });
     }
@@ -65,13 +87,14 @@ export const changeUserNameController = async (req: Request, res: Response) => {
  */
 export const getUserTasksController = async (req: Request, res: Response) => {
   try {
-    const { userId } = req.params;
+    const user = getCurrentUser(req);
+    const userId = user._id.toString();
 
     if (!userId) {
       return res.status(400).json({ message: "No userId provided" });
     }
 
-    const result = await getUserTasks(userId as string);
+    const result = await getUserTasks(userId);
     res.status(result.status).json({ tasks: result.tasks });
   } catch (error: Error | any) {
     res
@@ -92,7 +115,8 @@ export const updateUserAvatarController = async (
   res: Response,
 ) => {
   try {
-    const { userId } = req.body;
+    const user = getCurrentUser(req);
+    const userId = user._id.toString();
     const file = req.file;
 
     if (!file) return res.status(400).json({ message: "No file uploaded" });

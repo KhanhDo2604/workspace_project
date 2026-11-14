@@ -57,7 +57,7 @@ function SettingDialog({ triggerBtn }) {
 
         try {
             // Dispatch Redux action to upload new avatar
-            const updatedUser = await dispatch(updateUserAvatar({ userId: user.id, file })).unwrap();
+            const updatedUser = await dispatch(updateUserAvatar({ file })).unwrap();
 
             setAvatar(updatedUser.avatar);
             toast.success('Avatar updated!');
@@ -69,9 +69,9 @@ function SettingDialog({ triggerBtn }) {
 
     const handleUpdateUserName = async () => {
         if (name && name !== user.name) {
-            let userId = user.id;
+            // let userId = user.id;
             let newName = name;
-            await dispatch(changeUserInfo({ userId, newName })).unwrap();
+            await dispatch(changeUserInfo({ newName })).unwrap();
         }
     };
 

@@ -79,9 +79,9 @@ export const deleteMeetingService = async (meetingId) => {
  * @param {string} userId - The user’s ID.
  * @returns {Promise<Array>} List of meetings related to the user.
  */
-export const getMeetingsByUserIdService = async (userId) => {
+export const getMeetingsByUserIdService = async () => {
     try {
-        const { data } = await http.get(`/api/project/get-meetings/${userId}`);
+        const { data } = await http.get(`/api/project/get-meetings`);
         return data;
     } catch (error) {
         console.error(error);

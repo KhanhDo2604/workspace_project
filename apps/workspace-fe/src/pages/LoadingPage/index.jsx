@@ -32,7 +32,7 @@ function LoadingPage() {
                 setLoadingText('Loading your workspace...');
                 await new Promise((resolve) => setTimeout(resolve, 1500)); // ✅ delay 1.5s
 
-                await dispatch(getAllProjects(user.id));
+                await dispatch(getAllProjects());
                 navigate(`/my-space/${user.id}`, { replace: true });
             } catch (error) {
                 console.error('Error fetching user data:', error);

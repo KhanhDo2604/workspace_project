@@ -60,7 +60,6 @@ function CreateProjectModal({ triggerBtn }) {
             createProject({
                 title: title,
                 description: description,
-                userId: user.id,
                 color: randomColor(),
             }),
         ).unwrap();

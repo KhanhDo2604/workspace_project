@@ -360,22 +360,17 @@ export const updateProject = async (
   projectId: string,
   title: string,
   description: string,
-  participants: [string],
 ) => {
   try {
     const project = await projectModel.findByIdAndUpdate(
       projectId,
-      {
-        title,
-        description,
-        participants: participants.map((id) => new mongoose.Types.ObjectId(id)),
-      },
+      { title, description },
       { new: true },
     );
     if (!project) {
       return { status: 404, message: "Project not found" };
     }
-    return { status: 200, project: project };
+    return { status: 200, project };
   } catch (error) {
     console.error("Error in updateProject:", error);
     throw { status: 500, message: "Internal server error" };

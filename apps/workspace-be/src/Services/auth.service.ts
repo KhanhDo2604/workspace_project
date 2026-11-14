@@ -1,13 +1,8 @@
 import userModel from "../Models/user.model.js";
 import settingModel from "../Models/setting.model.js";
+import type { KeycloakClaims } from "../middleware/auth.middleware.js";
 
-export const synceUserOnFirstLogin = async (keycloakUser: {
-  sub: string;
-  email: string;
-  preferred_username: string;
-  given_name?: string;
-  family_name?: string;
-}) => {
+export const syncUserOnFirstLogin = async (keycloakUser: KeycloakClaims) => {
   try {
     const existingUser = await userModel.findOne({
       keycloakId: keycloakUser.sub,

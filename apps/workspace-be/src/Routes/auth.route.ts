@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { signoutController, syncUser } from "../Controllers/auth.controller.js";
-import { authMiddleware } from "../middleware/auth.middleware.js";
+import { authenticate } from "../middleware/auth.middleware.js";
 
 const authRouter = Router();
 
@@ -12,16 +12,8 @@ authRouter.get("/", (req, res) => {
 // authRouter.get("/verify-email", confirmEmailController);
 
 //Post
-authRouter.post("/sync-user", authMiddleware, syncUser);
+authRouter.post("/sync-user", authenticate, syncUser);
 
-// authRouter.post("/login", loginController);
-
-// authRouter.post("/signup", signupController);
-
-// authRouter.post("/forgot-password", resetPasswordRequestController);
-
-// authRouter.post("/reset-password", resetPasswordController);
-
-authRouter.post("/sign-out", authMiddleware, signoutController);
+authRouter.post("/sign-out", authenticate, signoutController);
 
 export default authRouter;

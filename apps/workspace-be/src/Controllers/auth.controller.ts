@@ -1,8 +1,13 @@
-import { signout, synceUserOnFirstLogin } from "../Services/auth.service.js";
+import { signout, syncUserOnFirstLogin } from "../Services/auth.service.js";
+import type { Request, Response } from "express";
 
-export const syncUser = async (req: any, res: any) => {
-  const result = await synceUserOnFirstLogin(req.user);
-  return res.status(result.status).json(result);
+export const syncUser = async (req: Request, res: Response) => {
+  if (!req.auth) {
+    res.status(401).json({ message: "Unauthorized" });
+    return;
+  }
+  const result = await syncUserOnFirstLogin(req.auth);
+  res.status(result.status).json(result);
 };
 
 /**

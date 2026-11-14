@@ -26,9 +26,9 @@ export const getUserInfoService = async (userId) => {
  * @param {string} userId - The ID of the user whose tasks are requested.
  * @returns {Promise<Array>} A list of tasks associated with the user.
  */
-export const getAllUsersTaskService = async (userId) => {
+export const getAllUsersTaskService = async () => {
     try {
-        const { data } = await http.get(`/api/user/get-task/${userId}`);
+        const { data } = await http.get(`/api/user/get-task`);
         return data;
     } catch (error) {
         console.error('Error fetching user tasks:', error);
@@ -43,9 +43,9 @@ export const getAllUsersTaskService = async (userId) => {
  * @param {string} newName - The new name to assign to the user.
  * @returns {Promise<Object>} The updated user data.
  */
-export const changeUserInfoService = async (userId, newName) => {
+export const changeUserInfoService = async (newName) => {
     try {
-        const { data } = await http.put(`/api/user/change_name/${userId}`, { newName: newName });
+        const { data } = await http.put(`/api/user/change_name`, { newName: newName });
         return data;
     } catch (error) {
         console.error('Error changing user information:', error);
@@ -60,10 +60,10 @@ export const changeUserInfoService = async (userId, newName) => {
  * @param {File} file - The uploaded image file.
  * @returns {Promise<Object>} The updated user object with new avatar.
  */
-export const updateUserAvatarService = async (userId, file) => {
+export const updateUserAvatarService = async (file) => {
     try {
         const formData = new FormData();
-        formData.append('userId', userId);
+        // formData.append('userId', userId);
         formData.append('file', file);
 
         const { data } = await http.post('/api/user/change-avatar', formData, {

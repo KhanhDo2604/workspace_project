@@ -10,16 +10,16 @@ import multer from "multer";
 const userRouter = Router();
 const upload = multer();
 
-userRouter.get("/:id", getUserController);
+userRouter.get("/get-task", getUserTasksController);
 
-userRouter.get("/get-task/:userId", getUserTasksController);
-
-userRouter.put("/change_name/:userId", changeUserNameController);
+userRouter.put("/change_name", changeUserNameController);
 
 userRouter.post(
   "/change-avatar",
   upload.single("file"),
-  updateUserAvatarController
+  updateUserAvatarController,
 );
+
+userRouter.get("/:id", getUserController);
 
 export default userRouter;

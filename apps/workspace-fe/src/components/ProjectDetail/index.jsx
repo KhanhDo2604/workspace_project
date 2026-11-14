@@ -34,14 +34,11 @@ function ProjectDetailModal({ triggerBtn, project, isHost }) {
     const currentUser = useSelector((state) => state.auth.user);
 
     const handleUpdateProject = async () => {
-        const participantsIds = participants.map((member) => member._id);
-
         await dispatch(
             updateProject({
                 projectId: project.id,
                 title: title,
                 description: description,
-                participants: participantsIds,
             }),
         ).unwrap();
 

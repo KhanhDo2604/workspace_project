@@ -18,47 +18,97 @@ import {
   updateTaskController,
   updateTaskStatusController,
 } from "../Controllers/project.controller.js";
+import {
+  fromBody,
+  fromMeeting,
+  fromParam,
+  fromTask,
+  requireProjectAccess,
+} from "../middleware/project-access.middleware.js";
 
 const projectRouter = Router();
 
-projectRouter.get("/user/:userId", getAllProjectsController);
-
-projectRouter.get("/get-chat/:projectId", getChatInProjectController);
-
-projectRouter.get("/get-task/:projectId", getProjectTasksController);
-
-projectRouter.get(
-  "/get-meetings/:userId",
-  getProjectMeetingsByUserIdController
-);
-
-projectRouter.get(
-  "/get-meetings-project/:projectId",
-  getProjectMeetingsController
-);
-
+projectRouter.get("/user", getAllProjectsController);
+projectRouter.get("/get-meetings", getProjectMeetingsByUserIdController);
 projectRouter.post("/create", createProjectController);
 
-projectRouter.post("/create-task/:project", createTaskController);
+projectRouter.get(
+  "/get-chat/:projectId",
+  requireProjectAccess(fromParam("projectId")),
+  getChatInProjectController,
+);
+projectRouter.get(
+  "/get-task/:projectId",
+  requireProjectAccess(fromParam("projectId")),
+  getProjectTasksController,
+);
+projectRouter.get(
+  "/get-meetings-project/:projectId",
+  requireProjectAccess(fromParam("projectId")),
+  getProjectMeetingsController,
+);
+projectRouter.post(
+  "/create-task/:project",
+  requireProjectAccess(fromParam("project")),
+  createTaskController,
+);
+projectRouter.post(
+  "/create-meeting",
+  requireProjectAccess(fromBody("projectId")),
+  createMeetingController,
+);
 
-projectRouter.post("/create-meeting", createMeetingController);
+projectRouter.put(
+  "/update/:projectId",
+  requireProjectAccess(fromParam("projectId"), "host"),
+  updateProjectController,
+);
 
-projectRouter.put("/add-member", addMemberToProjectController);
+projectRouter.put(
+  "/update-task/:taskId",
+  requireProjectAccess(fromTask("taskId"), "member"),
+  updateTaskController,
+);
 
-projectRouter.put("/remove-member", removeMemberFromProjectController);
+projectRouter.put(
+  "/update-status/:taskId",
+  requireProjectAccess(fromTask("taskId"), "member"),
+  updateTaskStatusController,
+);
 
-projectRouter.put("/update/:projectId", updateProjectController);
+projectRouter.put(
+  "/update-meeting/:meetingId",
+  requireProjectAccess(fromMeeting("meetingId"), "member"),
+  updateMeetingController,
+);
 
-projectRouter.put("/update-task/:taskId", updateTaskController);
+projectRouter.delete(
+  "/delete/:projectId",
+  requireProjectAccess(fromParam("projectId"), "host"),
+  deleteProjectController,
+);
 
-projectRouter.put("/update-status/:taskId", updateTaskStatusController);
+projectRouter.delete(
+  "/delete-task/:taskId",
+  requireProjectAccess(fromTask("taskId"), "member"),
+  deleteTaskController,
+);
 
-projectRouter.put("/update-meeting/:meetingId", updateMeetingController);
+projectRouter.delete(
+  "/delete-meeting/:meetingId",
+  requireProjectAccess(fromMeeting("meetingId"), "member"),
+  deleteMeetingController,
+);
 
-projectRouter.delete("/delete-task/:taskId", deleteTaskController);
-
-projectRouter.delete("/delete/:projectId", deleteProjectController);
-
-projectRouter.delete("/delete-meeting/:meetingId", deleteMeetingController);
+projectRouter.put(
+  "/add-member",
+  requireProjectAccess(fromBody("projectId"), "host"),
+  addMemberToProjectController,
+);
+projectRouter.put(
+  "/remove-member",
+  requireProjectAccess(fromBody("projectId"), "host"),
+  removeMemberFromProjectController,
+);
 
 export default projectRouter;

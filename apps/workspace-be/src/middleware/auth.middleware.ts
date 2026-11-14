@@ -1,27 +1,85 @@
-export const authMiddleware = async (req: any, res: any, next: any) => {
-  try {
-    const authHeader = req.headers["authorization"];
+import type { NextFunction, Request, Response } from "express";
+import type { UserDocument } from "../Models/user.model.js";
+import userModel from "../Models/user.model.js";
 
-    if (!authHeader) {
-      return res.status(401).json({ message: "No token provided" });
+export interface KeycloakClaims {
+  sub: string;
+  email: string;
+  preferred_username: string;
+  given_name?: string;
+  family_name?: string;
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      auth?: KeycloakClaims;
+      currentUser?: UserDocument;
     }
+  }
+}
 
-    const token = authHeader.split(" ")[1];
+const userInfoUrl = () =>
+  `${process.env.KEYCLOAK_URL}/realms/${process.env.KEYCLOAK_REALM}/protocol/openid-connect/userinfo`;
 
-    const response = await fetch(
-      `${process.env.KEYCLOAK_URL}/realms/${process.env.KEYCLOAK_REALM}/protocol/openid-connect/userinfo`,
-      { headers: { Authorization: `Bearer ${token}` } },
-    );
+export const authenticate = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  const header = req.headers.authorization;
+
+  if (!header?.startsWith("Bearer ")) {
+    res.status(401).json({ message: "No token provided" });
+    return;
+  }
+
+  const token = header.slice("Bearer ".length);
+
+  try {
+    const response = await fetch(userInfoUrl(), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
 
     if (!response.ok) {
-      return res.status(401).json({ message: "Invalid token" });
+      res.status(401).json({ message: "Invalid token" });
+      return;
     }
 
-    const keycloakUser = await response.json();
-    req.user = keycloakUser;
+    req.auth = (await response.json()) as KeycloakClaims;
     next();
-  } catch (err) {
-    console.error("Auth error:", err);
+  } catch (error) {
+    console.error("Auth error:", error);
     res.status(401).json({ message: "Unauthorized" });
   }
 };
+
+export const loadCurrentUser = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  if (!req.auth) {
+    res.status(401).json({ message: "Unauthorized" });
+    return;
+  }
+
+  const user = await userModel.findOne({ keycloakId: req.auth.sub });
+
+  if (!user) {
+    res.status(403).json({ message: "User has not been synced" });
+    return;
+  }
+
+  req.currentUser = user;
+  next();
+};
+
+export const getCurrentUser = (req: Request): UserDocument => {
+  if (!req.currentUser) {
+    throw new Error("requireUser middleware is not applied to this route");
+  }
+  return req.currentUser;
+};
+
+export const requireUser = [authenticate, loadCurrentUser];
