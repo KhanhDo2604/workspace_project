@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import ChatCard from '../../components/ChatCard';
 import ChatEditor from '../../components/ChatEditor';
 import ProjectHeader from '../../components/ProjectHeader';
-import { io } from 'socket.io-client';
+import { createSocket } from '../../lib/socket';
 import { useDispatch, useSelector } from 'react-redux';
 import { getChatMessages } from '../../store/slices/ProjectSlice';
 import ChatModel from '../../model/ChatModel';
@@ -23,11 +23,8 @@ function ChatScreen() {
      * Automatically disconnects on unmount.
      */
     useEffect(() => {
-        const newSocket = io('/', {
-            path: '/socket.io',
-            autoConnect: true,
-            transports: ['websocket'],
-        });
+        const newSocket = createSocket();
+
         setSocket(newSocket);
 
         return () => {
@@ -48,7 +45,6 @@ function ChatScreen() {
         };
         fetchMessages();
         socket.emit('enterRoom', {
-            name: currentUser.email,
             room: currentProject.id,
         });
     }, [socket, currentUser, currentProject, dispatch]);
@@ -99,21 +95,17 @@ function ChatScreen() {
         if (!text.trim()) return;
 
         socket.emit('message', {
-            userId: currentUser.id,
-            projectId: currentProject.id,
-            name: currentUser.name,
-            avatar: currentUser.avatar,
             text: text,
-            createdAt: new Date().getTime(),
+            
         });
     };
 
     /**
      * Emit typing event to inform other users.
      */
-    const handleTyping = () => {
-        socket.emit('activity', currentUser.name);
-    };
+   const handleTyping = () => {
+        socket.emit('activity');
+};
 
     return (
         <div className="bg-secondary h-screen flex flex-col">

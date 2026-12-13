@@ -22,6 +22,19 @@ declare global {
 const userInfoUrl = () =>
   `${process.env.KEYCLOAK_URL}/realms/${process.env.KEYCLOAK_REALM}/protocol/openid-connect/userinfo`;
 
+export const verifyToken = async (
+  token: string,
+): Promise<KeycloakClaims | null> => {
+  const response = await fetch(userInfoUrl(), {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+  return (await response.json()) as KeycloakClaims;
+};
+
 export const authenticate = async (
   req: Request,
   res: Response,
@@ -34,19 +47,15 @@ export const authenticate = async (
     return;
   }
 
-  const token = header.slice("Bearer ".length);
-
   try {
-    const response = await fetch(userInfoUrl(), {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const claims = await verifyToken(header.slice("Bearer ".length));
 
-    if (!response.ok) {
+    if (!claims) {
       res.status(401).json({ message: "Invalid token" });
       return;
     }
 
-    req.auth = (await response.json()) as KeycloakClaims;
+    req.auth = claims;
     next();
   } catch (error) {
     console.error("Auth error:", error);

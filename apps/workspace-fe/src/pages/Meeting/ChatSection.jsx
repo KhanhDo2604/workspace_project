@@ -3,7 +3,7 @@ import ChatCard from '../../components/ChatCard';
 import ChatEditor from '../../components/ChatEditor';
 import { useEffect, useState } from 'react';
 import ChatModel from '../../model/ChatModel';
-import { io } from 'socket.io-client';
+import { createSocket } from '../../lib/socket';
 
 /**
  * This component handles the real-time chat functionality
@@ -23,11 +23,8 @@ function ChatSection() {
 
     // Connect to the WebSocket server on component mount
     useEffect(() => {
-        const newSocket = io('/', {
-            path: '/socket.io',
-            autoConnect: true,
-            transports: ['websocket'],
-        });
+        const newSocket = createSocket();
+
         setSocket(newSocket);
 
         return () => {
@@ -39,7 +36,6 @@ function ChatSection() {
     useEffect(() => {
         if (!socket) return;
         socket.emit('enterRoom', {
-            name: currentUser.email,
             room: currentProject.id,
         });
     }, [socket, currentUser, currentProject, dispatch]);
@@ -74,12 +70,7 @@ function ChatSection() {
         if (!text.trim()) return;
 
         socket.emit('message', {
-            userId: currentUser.id,
-            projectId: currentProject.id,
-            name: currentUser.name,
-            avatar: currentUser.avatar,
             text: text,
-            createdAt: new Date().getTime(),
         });
     };
 

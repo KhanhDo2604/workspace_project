@@ -2,14 +2,15 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import Button from '../Button';
 import assets from '../../constants/icon';
 import { useDispatch, useSelector } from 'react-redux';
-import { useParams } from 'react-router-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@radix-ui/react-dropdown-menu';
 import { DropdownMenuGroup, DropdownMenuItem } from '../ui/dropdown-menu';
 import MeetingModal from '../MeetingModal';
 import { useEffect, useState } from 'react';
-import { getMeetingsByProjectId } from '../../store/slices/MeetingSlice';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { io } from 'socket.io-client';
+import { useNavigate, useParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import { getMeetingsByProjectId, meetingActions } from '../../store/slices/MeetingSlice';
+import { createSocket } from '../../lib/socket';
 
 /**
  * Displays the top header section for a project workspace, showing:
@@ -26,7 +27,8 @@ function ProjectHeader({ teamName, teamDescription, teamMembers }) {
 
     // Redux state containing all project meetings
     const projectMeetings = useSelector((state) => state.meeting.projectMeetings);
-    const meetingActions = useSelector((state) => state.meeting);
+    const navigate = useNavigate();
+    const currentUser = useSelector((state) => state.auth.user);
 
     // Fallback: ensure teamMembers is always an array
     const userList = teamMembers || [];
@@ -52,10 +54,7 @@ function ProjectHeader({ teamName, teamDescription, teamMembers }) {
      * Disconnects the socket automatically when the component unmounts.
      */
     useEffect(() => {
-        const socket = io('/', {
-            path: '/socket.io',
-            transports: ['websocket'],
-        });
+        const socket = createSocket();
 
         setSocket(socket);
 
@@ -71,6 +70,11 @@ function ProjectHeader({ teamName, teamDescription, teamMembers }) {
         socket.on('meeting_started', (data) => {
             // console.log('Meeting started:', data);
             dispatch(meetingActions.addActiveMeeting(data));
+        });
+
+        socket.on('removed_from_project', () => {
+            toast.error('You have been removed from this project');
+            navigate(`/my-space/${currentUser.id}`, { replace: true });
         });
 
         return () => socket.disconnect();

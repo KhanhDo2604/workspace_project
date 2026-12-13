@@ -7,6 +7,7 @@ import {
   deleteMeeting,
   deleteProject,
   deleteTask,
+  disconnectMemberSockets,
   getAllProject,
   getProjectMeetings,
   getProjectMeetingsByUserId,
@@ -23,6 +24,21 @@ import {
   areProjectMembers,
   getProject,
 } from "../middleware/project-access.middleware.js";
+import type {
+  CreateTaskInput,
+  UpdateTaskInput,
+  UpdateTaskStatusInput,
+} from "../validate/task.schema.js";
+import type {
+  AddMemberInput,
+  CreateProjectInput,
+  RemoveMemberInput,
+  UpdateProjectInput,
+} from "../validate/project.schema.js";
+import type {
+  CreateMeetingInput,
+  UpdateMeetingInput,
+} from "../validate/meeting.schema.js";
 
 /**
  * Get all projects belonging to a specific user.
@@ -65,7 +81,7 @@ export const getChatInProjectController = async (
 export const createProjectController = async (req: Request, res: Response) => {
   try {
     const user = getCurrentUser(req);
-    const { description, title, color } = req.body;
+    const { description, title, color } = req.body as CreateProjectInput;
 
     const result = await createProject(
       user._id.toString(),
@@ -88,12 +104,7 @@ export const createProjectController = async (req: Request, res: Response) => {
 export const updateProjectController = async (req: Request, res: Response) => {
   try {
     const project = getProject(req);
-    const { title, description } = req.body;
-
-    if (!title || !description) {
-      res.status(400).json({ message: "Missing required fields" });
-      return;
-    }
+    const { title, description } = req.body as UpdateProjectInput;
 
     const result = await updateProject(
       project._id.toString(),
@@ -141,12 +152,10 @@ export const addMemberToProjectController = async (
   res: Response,
 ) => {
   try {
-    const { projectId, email } = req.body;
-    if (!projectId || !email) {
-      return res.status(400).json({ message: "Missing projectId or email" });
-    }
+    const project = getProject(req);
+    const { email } = req.body as AddMemberInput;
 
-    const result = await addMemberToProject(projectId, email);
+    const result = await addMemberToProject(project._id.toString(), email);
     res.status(result.status).json({
       message: result.message,
       project: result.project,
@@ -169,12 +178,7 @@ export const removeMemberFromProjectController = async (
 ) => {
   try {
     const project = getProject(req);
-    const { memberId } = req.body;
-
-    if (!memberId) {
-      res.status(400).json({ message: "Missing memberId" });
-      return;
-    }
+    const { memberId } = req.body as RemoveMemberInput;
 
     if (project.host.equals(memberId)) {
       res.status(400).json({ message: "The project host cannot be removed" });
@@ -185,6 +189,11 @@ export const removeMemberFromProjectController = async (
       project._id.toString(),
       memberId,
     );
+
+    if (result.status === 200) {
+      await disconnectMemberSockets(project._id.toString(), memberId);
+    }
+
     res
       .status(result.status)
       .json({ message: result.message, project: result.project });
@@ -227,21 +236,9 @@ export const getProjectTasksController = async (
 export const createTaskController = async (req: Request, res: Response) => {
   try {
     const project = getProject(req);
-    const { userIds, title, description, startDay, dueDay, types } = req.body;
+    const body = req.body as CreateTaskInput;
 
-    if (
-      !project ||
-      !userIds ||
-      !title ||
-      !description ||
-      !startDay ||
-      !dueDay
-    ) {
-      res.status(400).json({ message: "Missing required fields" });
-      return;
-    }
-
-    if (!areProjectMembers(project, userIds)) {
+    if (!areProjectMembers(project, body.userIds)) {
       res
         .status(400)
         .json({ message: "All assignees must be project members" });
@@ -249,13 +246,13 @@ export const createTaskController = async (req: Request, res: Response) => {
     }
 
     const result = await createTask(
-      userIds,
+      body.userIds,
       project._id.toString(),
-      title,
-      description,
-      startDay,
-      dueDay,
-      types,
+      body.title,
+      body.description,
+      body.startDay,
+      body.dueDay,
+      body.types,
     );
 
     res
@@ -276,26 +273,19 @@ export const updateTaskController = async (req: Request, res: Response) => {
   try {
     const project = getProject(req);
     const taskId = req.params.taskId as string;
-    const { userIds, title, description, startDay, dueDay, types, status } =
-      req.body;
+    const body = req.body as UpdateTaskInput;
 
-    if (userIds !== undefined && !areProjectMembers(project, userIds)) {
+    if (
+      body.userIds !== undefined &&
+      !areProjectMembers(project, body.userIds)
+    ) {
       res
         .status(400)
         .json({ message: "All assignees must be project members" });
       return;
     }
 
-    const result = await updateTask(
-      taskId as string,
-      userIds,
-      title,
-      description,
-      startDay,
-      dueDay,
-      types,
-      status,
-    );
+    const result = await updateTask(taskId, body);
 
     res
       .status(result.status)
@@ -338,13 +328,10 @@ export const updateTaskStatusController = async (
   res: Response,
 ) => {
   try {
-    const { taskId } = req.params;
-    const { status } = req.body;
+    const taskId = req.params.taskId as string;
+    const { status } = req.body as UpdateTaskStatusInput;
 
-    if (!taskId) {
-      return res.status(400).json({ message: "No taskId provided" });
-    }
-    const result = await updateTaskStatus(taskId as string, status);
+    const result = await updateTaskStatus(taskId, status);
     res.status(result.status).json({ message: "Task status updated" });
   } catch (error) {
     console.error("Error in updateTaskStatusController:", error);
@@ -361,14 +348,9 @@ export const createMeetingController = async (req: Request, res: Response) => {
   try {
     const user = getCurrentUser(req);
     const project = getProject(req);
-    const { title, startTime, endTime, participants } = req.body;
+    const body = req.body as CreateMeetingInput;
 
-    if (!title || !startTime || !endTime || !participants) {
-      res.status(400).json({ message: "Missing required fields" });
-      return;
-    }
-
-    if (!areProjectMembers(project, participants)) {
+    if (!areProjectMembers(project, body.participants)) {
       res
         .status(400)
         .json({ message: "All participants must be project members" });
@@ -377,10 +359,7 @@ export const createMeetingController = async (req: Request, res: Response) => {
 
     const result = await createMeeting(
       project._id.toString(),
-      title,
-      startTime,
-      endTime,
-      participants,
+      body,
       user._id.toString(),
     );
 
@@ -402,11 +381,11 @@ export const updateMeetingController = async (req: Request, res: Response) => {
   try {
     const project = getProject(req);
     const meetingId = req.params.meetingId as string;
-    const { title, startTime, endTime, participants } = req.body;
+    const body = req.body as UpdateMeetingInput;
 
     if (
-      participants !== undefined &&
-      !areProjectMembers(project, participants)
+      body.participants !== undefined &&
+      !areProjectMembers(project, body.participants)
     ) {
       res
         .status(400)
@@ -414,12 +393,7 @@ export const updateMeetingController = async (req: Request, res: Response) => {
       return;
     }
 
-    const result = await updateMeeting(meetingId, {
-      title,
-      startTime,
-      endTime,
-      participants,
-    });
+    const result = await updateMeeting(meetingId, body);
 
     res
       .status(result.status)

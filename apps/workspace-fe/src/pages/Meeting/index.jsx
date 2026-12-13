@@ -5,7 +5,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import Whiteboard from '../../components/Whiteboard';
 import { useEffect, useRef, useState } from 'react';
 import ChatSection from './ChatSection';
-import { io } from 'socket.io-client';
+import { createSocket } from '../../lib/socket';
 import { useNavigate } from 'react-router-dom';
 import { Loader2Icon } from 'lucide-react';
 
@@ -77,10 +77,7 @@ function MeetingPage() {
             ]);
 
             // SOCKET CONNECTION SETUP
-            const socket = io('/', {
-                path: '/socket.io',
-                transports: ['websocket'],
-            });
+            const socket = createSocket();
             socketRef.current = socket;
 
             socket.on('connect', () => {
@@ -88,9 +85,11 @@ function MeetingPage() {
                 socket.emit('join-room', {
                     roomId: currentProject.id,
                     peerId: currentUser.id,
-                    userName: currentUser.name,
-                    avatar: currentUser.avatar,
                 });
+            });
+
+            socket.on('removed_from_project', () => {
+                navigate(`/my-space/${currentUser.id}`, { replace: true });
             });
 
             //Handle incoming user list

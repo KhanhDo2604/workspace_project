@@ -4,6 +4,7 @@ import projectModel, { type ProjectDocument } from "../Models/project.model.js";
 import taskModel from "../Models/task.model.js";
 import { getCurrentUser } from "./auth.middleware.js";
 import meetingModel from "../Models/meeting.model.js";
+import { userInfo } from "os";
 
 declare global {
   namespace Express {
@@ -27,6 +28,22 @@ export const isProjectMember = (
     project.host.equals(userId) ||
     project.participants.some((id) => id.equals(userId))
   );
+};
+
+export const isMemberOfProject = async (
+  userId: string,
+  projectId: unknown,
+): Promise<boolean> => {
+  if (!isObjectId(projectId)) {
+    return false;
+  }
+
+  const project = await projectModel.exists({
+    _id: projectId,
+    $or: [{ host: userId }, { participants: userId }],
+  });
+
+  return project !== null;
 };
 
 export const areProjectMembers = (

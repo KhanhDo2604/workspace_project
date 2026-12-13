@@ -1,5 +1,10 @@
 import type { Server, Socket } from "socket.io";
 import chatModel from "../Models/chat.model.js";
+import {
+  getSocketUser,
+  withErrorHandling,
+} from "../middleware/socket-auth.middleware.js";
+import { isMemberOfProject } from "../middleware/project-access.middleware.js";
 
 /**
  * Global in-memory state tracking all active users.
@@ -27,27 +32,26 @@ export function registerChatHandlers(io: Server) {
      * Removes them from their previous room (if any),
      * updates the active user list, and broadcasts the new list to all members.
      */
-    socket.on("enterRoom", ({ name, room }) => {
-      const prevRoom = getUser(socket.id)?.room;
+    socket.on(
+      "enterRoom",
+      withErrorHandling(async ({ room }: { room: unknown }) => {
+        const user = getSocketUser(socket);
+        if (!(await isMemberOfProject(user.id, room))) return;
 
-      if (prevRoom) {
-        socket.leave(prevRoom);
-      }
+        const roomId = room as string;
+        const prevRoom = getUser(socket.id)?.room;
+        if (prevRoom) socket.leave(prevRoom);
 
-      const user = activateUser(socket.id, name, room);
+        activateUser(socket.id, user.name, roomId);
 
-      // Update user lists for old and new rooms
-      if (prevRoom) {
-        io.to(prevRoom).emit("userList", {
-          users: getUsersInRoom(prevRoom),
-        });
-      }
+        if (prevRoom) {
+          io.to(prevRoom).emit("userList", { users: getUsersInRoom(prevRoom) });
+        }
 
-      socket.join(user.room);
-      io.to(user.room).emit("userList", {
-        users: getUsersInRoom(user.room),
-      });
-    });
+        socket.join(roomId);
+        io.to(roomId).emit("userList", { users: getUsersInRoom(roomId) });
+      }),
+    );
 
     /**
      * Handles user disconnection.
@@ -70,38 +74,37 @@ export function registerChatHandlers(io: Server) {
      */
     socket.on(
       "message",
-      ({ userId, projectId, avatar, name, text, createdAt }) => {
+      withErrorHandling(async ({ text }: { text: unknown }) => {
+        const user = getSocketUser(socket);
         const room = getUser(socket.id)?.room;
+        if (!room || typeof text !== "string" || !text.trim()) return;
 
-        if (room) {
-          io.to(room).emit(
-            "message",
-            buildMsg(userId, projectId, avatar, name, text, createdAt)
-          );
+        const createdAt = Date.now();
 
-          // Persist message to MongoDB
-          const chat = new chatModel({
-            userId: userId,
-            projectId: projectId,
-            message: text,
-            avatar: avatar,
-            name: name,
-            createdAt: createdAt,
-          });
-          chat.save();
-        }
-      }
+        await chatModel.create({
+          userId: user.id,
+          projectId: room,
+          message: text,
+          avatar: user.avatar,
+          name: user.name,
+          createdAt,
+        });
+
+        io.to(room).emit(
+          "message",
+          buildMsg(user.id, room, user.avatar, user.name, text, createdAt),
+        );
+      }),
     );
 
     /**
      * Handles "user is typing" activity indication.
      * Broadcasts to all users in the same room except the sender.
      */
-    socket.on("activity", (name) => {
+    socket.on("activity", () => {
       const room = getUser(socket.id)?.room;
-      if (room) {
-        socket.broadcast.to(room).emit("activity", name);
-      }
+      if (room)
+        socket.broadcast.to(room).emit("activity", getSocketUser(socket).name);
     });
   });
 }
@@ -122,7 +125,7 @@ function buildMsg(
   avatar = "",
   name = "",
   text = "",
-  createdAt = 0
+  createdAt = 0,
 ) {
   return {
     userId: userId,

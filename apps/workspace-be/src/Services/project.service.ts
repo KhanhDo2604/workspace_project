@@ -7,6 +7,16 @@ import chatModel from "../Models/chat.model.js";
 import type { Server, Socket } from "socket.io";
 import schedule from "node-schedule";
 import { getIO } from "../utils/socket.js";
+import {
+  getSocketUser,
+  withErrorHandling,
+} from "../middleware/socket-auth.middleware.js";
+import { isMemberOfProject } from "../middleware/project-access.middleware.js";
+import type { UpdateTaskInput } from "../validate/task.schema.js";
+import type {
+  CreateMeetingInput,
+  UpdateMeetingInput,
+} from "../validate/meeting.schema.js";
 
 /** Represents the payload when a user joins a meeting room. */
 interface JoinRoomPayload {
@@ -23,6 +33,11 @@ type RoomUser = {
   isCamOn: boolean;
   avatar?: string;
 };
+
+interface MeetingSession {
+  roomId: string;
+  peerId: string;
+}
 
 const roomUsers = new Map<string, Map<string, RoomUser>>(); // roomId -> peerId -> user
 const roomPeers = new Map<string, Map<string, string>>(); // roomId -> peerId -> socketId
@@ -64,12 +79,19 @@ export function registerWhiteboardHandlers(io: Server) {
   const nsp = io.of("/whiteboard");
 
   nsp.on("connection", (socket: Socket) => {
-    socket.on("join-whiteboard", (roomId: string) => {
-      socket.join(roomId);
+    socket.on(
+      "join-whiteboard",
+      withErrorHandling(async (roomId: unknown) => {
+        const user = getSocketUser(socket);
+        if (!(await isMemberOfProject(user.id, roomId))) return;
 
-      const last = whiteboards.get(roomId);
-      if (last) socket.emit("canvas-data", last);
-    });
+        const room = roomId as string;
+        socket.join(room);
+
+        const last = whiteboards.get(room);
+        if (last) socket.emit("canvas-data", last);
+      }),
+    );
 
     socket.on("drawing-data", (data: string) => {
       const roomId = Array.from(socket.rooms).find((r) => r !== socket.id);
@@ -91,99 +113,93 @@ export function registerWhiteboardHandlers(io: Server) {
 export function registerMeetingHandlers(io: Server) {
   io.on("connection", (socket: Socket) => {
     socket.on("canvasImage", ({ data }: { data: string }) => {
-      const roomId = socket.data.user?.roomId as string | undefined;
-      if (!roomId) {
-        return;
-      }
+      const session = socket.data.meeting as MeetingSession | undefined;
+      if (!session) return;
 
-      whiteboardSnapshots.set(roomId, data);
-      socket.to(roomId).emit("canvasImage", { data });
+      whiteboardSnapshots.set(session.roomId, data);
+      socket.to(session.roomId).emit("canvasImage", { data });
     });
 
     socket.on(
       "join-room",
-      ({ roomId, peerId, userName, avatar }: JoinRoomPayload) => {
-        socket.data.user = { roomId };
+      withErrorHandling(
+        async ({ roomId, peerId }: { roomId: unknown; peerId: unknown }) => {
+          const user = getSocketUser(socket);
+          if (typeof peerId !== "string") return;
+          if (!(await isMemberOfProject(user.id, roomId))) return;
 
-        if (socket.rooms.has(roomId)) return;
+          const room = roomId as string;
+          if (socket.rooms.has(room)) return;
 
-        if (!roomPeers.has(roomId)) roomPeers.set(roomId, new Map());
-        if (!roomUsers.has(roomId)) roomUsers.set(roomId, new Map());
+          if (!roomPeers.has(room)) roomPeers.set(room, new Map());
+          if (!roomUsers.has(room)) roomUsers.set(room, new Map());
 
-        roomPeers.get(roomId)!.set(peerId, socket.id);
-        roomUsers.get(roomId)!.set(peerId, {
-          userName,
-          isMicOn: true,
-          isCamOn: true,
-          ...(avatar ? { avatar } : {}),
-        });
-
-        socket.data.user = { peerId, userName, roomId, avatar };
-        socket.join(roomId);
-
-        const otherUsers = Array.from(roomUsers.get(roomId)!.entries())
-          .filter(([pid]) => pid !== peerId)
-          .map(([pid, info]) => ({
-            peerId: pid,
-            userName: info.userName,
-            isMicOn: info.isMicOn,
-            isCamOn: info.isCamOn,
-            ...(info.avatar ? { avatar: info.avatar } : {}),
-          }));
-
-        socket.emit("room-users", otherUsers);
-
-        socket.to(roomId).emit("user-connected", {
-          peerId,
-          userName,
-          isMicOn: true,
-          isCamOn: true,
-          ...(avatar ? { avatar } : {}),
-        });
-
-        const last = whiteboardSnapshots.get(roomId);
-        if (last) socket.emit("canvasImage", { data: last });
-
-        socket.on("offer", ({ to, offer }) => {
-          const target = getSocketId(roomId, to);
-          if (target) io.to(target).emit("offer", { from: peerId, offer });
-        });
-
-        socket.on("answer", ({ to, answer }) => {
-          const target = getSocketId(roomId, to);
-          if (target) io.to(target).emit("answer", { from: peerId, answer });
-        });
-
-        socket.on("candidate", ({ to, candidate }) => {
-          const target = getSocketId(roomId, to);
-          if (target)
-            io.to(target).emit("candidate", { from: peerId, candidate });
-        });
-
-        socket.on("update-status", ({ isMicOn, isCamOn }) => {
-          const user = roomUsers.get(roomId)?.get(peerId);
-          if (user) {
-            if (typeof isMicOn === "boolean") user.isMicOn = isMicOn;
-            if (typeof isCamOn === "boolean") user.isCamOn = isCamOn;
-          }
-
-          socket.to(roomId).emit("user-status-updated", {
-            peerId,
-            ...(typeof isMicOn === "boolean" ? { isMicOn } : {}),
-            ...(typeof isCamOn === "boolean" ? { isCamOn } : {}),
+          roomPeers.get(room)!.set(peerId, socket.id);
+          roomUsers.get(room)!.set(peerId, {
+            userName: user.name,
+            avatar: user.avatar,
+            isMicOn: true,
+            isCamOn: true,
           });
-        });
 
-        socket.on("disconnect", () => {
-          const rId = socket.data.user?.roomId;
-          if (rId) {
-            roomPeers.get(rId)?.delete(peerId);
-            roomUsers.get(rId)?.delete(peerId);
-            socket.to(rId).emit("user-disconnected", { peerId });
-            cleanupRoomIfEmpty(rId);
-          }
-        });
-      },
+          const session: MeetingSession = { roomId: room, peerId };
+          socket.data.meeting = session;
+          socket.join(room);
+
+          const otherUsers = Array.from(roomUsers.get(room)!.entries())
+            .filter(([pid]) => pid !== peerId)
+            .map(([pid, info]) => ({ peerId: pid, ...info }));
+
+          socket.emit("room-users", otherUsers);
+          socket.to(room).emit("user-connected", {
+            peerId,
+            userName: user.name,
+            avatar: user.avatar,
+            isMicOn: true,
+            isCamOn: true,
+          });
+
+          const last = whiteboardSnapshots.get(room);
+          if (last) socket.emit("canvasImage", { data: last });
+
+          socket.on("offer", ({ to, offer }) => {
+            const target = getSocketId(room, to);
+            if (target) io.to(target).emit("offer", { from: peerId, offer });
+          });
+
+          socket.on("answer", ({ to, answer }) => {
+            const target = getSocketId(room, to);
+            if (target) io.to(target).emit("answer", { from: peerId, answer });
+          });
+
+          socket.on("candidate", ({ to, candidate }) => {
+            const target = getSocketId(room, to);
+            if (target)
+              io.to(target).emit("candidate", { from: peerId, candidate });
+          });
+
+          socket.on("update-status", ({ isMicOn, isCamOn }) => {
+            const roomUser = roomUsers.get(room)?.get(peerId);
+            if (roomUser) {
+              if (typeof isMicOn === "boolean") roomUser.isMicOn = isMicOn;
+              if (typeof isCamOn === "boolean") roomUser.isCamOn = isCamOn;
+            }
+
+            socket.to(room).emit("user-status-updated", {
+              peerId,
+              ...(typeof isMicOn === "boolean" ? { isMicOn } : {}),
+              ...(typeof isCamOn === "boolean" ? { isCamOn } : {}),
+            });
+          });
+
+          socket.on("disconnect", () => {
+            roomPeers.get(room)?.delete(peerId);
+            roomUsers.get(room)?.delete(peerId);
+            socket.to(room).emit("user-disconnected", { peerId });
+            cleanupRoomIfEmpty(room);
+          });
+        },
+      ),
     );
   });
 }
@@ -192,23 +208,25 @@ export function registerMeetingHandlers(io: Server) {
  * @param io - The main Socket.IO server instance.
  */
 export const instantiateMeetingState = (io: Server) => {
-  io.on("connection", (socket) => {
-    socket.on("join_project", (projectId) => {
-      socket.join(projectId);
+  io.on("connection", (socket: Socket) => {
+    socket.on(
+      "join_project",
+      withErrorHandling(async (projectId: unknown) => {
+        const user = getSocketUser(socket);
+        if (!(await isMemberOfProject(user.id, projectId))) return;
 
-      socket.emit("meeting_state_update", meetingStates[projectId] || false);
-    });
+        const room = projectId as string;
+        socket.join(room);
+        socket.emit("meeting_state_update", meetingStates[room] || false);
+      }),
+    );
 
-    socket.on("toggle_instant_meeting", (projectId) => {
+    socket.on("toggle_instant_meeting", (projectId: unknown) => {
+      if (typeof projectId !== "string" || !socket.rooms.has(projectId)) return;
+
       meetingStates[projectId] = !meetingStates[projectId];
-
       io.to(projectId).emit("meeting_state_update", meetingStates[projectId]);
-      console.log(
-        `🔄 Meeting state for ${projectId}: ${meetingStates[projectId]}`,
-      );
     });
-
-    socket.on("disconnect", () => console.log("Socket disconnected"));
   });
 };
 
@@ -328,13 +346,13 @@ export const createProject = async (
   userId: string,
   description: string,
   title: string,
-  color: string,
+  color?: string,
 ) => {
   try {
     const project = await new projectModel({
-      title: title,
-      description: description,
-      color: color,
+      title,
+      description,
+      color,
       host: new mongoose.Types.ObjectId(userId),
       participants: [new mongoose.Types.ObjectId(userId)],
     }).save();
@@ -342,7 +360,7 @@ export const createProject = async (
     await project.populate("host", "name email _id");
     await project.populate("participants", "name email avatar _id");
 
-    return { message: "Create project successfully", project: project };
+    return { message: "Create project successfully", project };
   } catch (error) {
     console.error("Error in createProject:", error);
     throw { status: 500, message: "Internal server error" };
@@ -434,24 +452,23 @@ export const getProjectTasks = async (projectId: string) => {
  * @returns Object containing status code and created task.
  */
 export const createTask = async (
-  userIds: [string],
+  userIds: string[],
   project: string,
   title: string,
   description: string,
   startDay: number,
   dueDay: number,
-  types?: [string],
+  types: string[] = [],
 ) => {
   try {
-    const newUserIds = userIds.map((id) => new mongoose.Types.ObjectId(id));
     let task = await new taskModel({
-      userIds: newUserIds,
+      userIds: userIds.map((id) => new mongoose.Types.ObjectId(id)),
       project: new mongoose.Types.ObjectId(project),
       title: title,
       description: description,
       startDay: startDay,
       dueDay: dueDay,
-      types: types || [],
+      types: types,
     }).save();
 
     await task.populate("userIds", "name email _id");
@@ -476,30 +493,19 @@ export const createTask = async (
  * @param status - Optional numeric status code.
  * @returns Updated task document or not found message.
  */
-export const updateTask = async (
-  taskId: string,
-  userIds?: [string],
-  title?: string,
-  description?: string,
-  startDay?: number,
-  dueDay?: number,
-  types?: [string],
-  status?: number,
-) => {
+export const updateTask = async (taskId: string, changes: UpdateTaskInput) => {
   try {
     const updatedTask = await taskModel.findByIdAndUpdate(
       taskId,
       {
-        userIds: userIds?.map((id) => new mongoose.Types.ObjectId(id)),
-        title: title,
-        description: description,
-        startDay: startDay,
-        dueDay: dueDay,
-        types: types || [],
-        status: status,
+        ...changes,
+        userIds: changes.userIds?.map((id) => new mongoose.Types.ObjectId(id)),
       },
-      { new: true },
+      {
+        new: true,
+      },
     );
+
     if (!updatedTask) {
       return { status: 404, message: "Task not found" };
     }
@@ -609,34 +615,25 @@ export const getProjectMeetings = async (projectId: string) => {
  */
 export const createMeeting = async (
   projectId: string,
-  title: string,
-  startTime: number,
-  endTime: number,
-  participants: [string],
-  userId: string,
+  input: CreateMeetingInput,
+  hostId: string,
 ) => {
   try {
     const newMeeting = await new meetingModel({
       projectId: new mongoose.Types.ObjectId(projectId),
-      title: title,
-      startTime: startTime,
-      endTime: endTime,
-      participants: participants.map((id) => new mongoose.Types.ObjectId(id)),
-      host: new mongoose.Types.ObjectId(userId),
+      ...input,
+      host: new mongoose.Types.ObjectId(hostId),
     }).save();
 
     await newMeeting.populate("participants", "name email avatar _id");
 
-    const date = new Date(startTime * 1000);
-    schedule.scheduleJob(date, async () => {
-      const io = getIO();
-
-      io.to(projectId).emit("meeting_started", {
+    schedule.scheduleJob(new Date(input.startTime * 1000), () => {
+      getIO().to(projectId).emit("meeting_started", {
         meetingId: newMeeting._id,
-        projectId: projectId,
-        title: title,
-        startTime: startTime,
-        endTime: endTime,
+        projectId,
+        title: input.title,
+        startTime: input.startTime,
+        endTime: input.endTime,
       });
     });
 
@@ -661,10 +658,22 @@ export const createMeeting = async (
  * @param updateData - Object containing fields to update.
  * @returns Updated meeting document or error if not found.
  */
-export const updateMeeting = async (meetingId: string, updateData: any) => {
+export const updateMeeting = async (
+  meetingId: string,
+  changes: UpdateMeetingInput,
+) => {
   try {
     const updatedMeeting = await meetingModel
-      .findByIdAndUpdate(meetingId, updateData, { new: true })
+      .findByIdAndUpdate(
+        meetingId,
+        {
+          ...changes,
+          participants: changes.participants?.map(
+            (id) => new mongoose.Types.ObjectId(id),
+          ),
+        },
+        { new: true },
+      )
       .populate("participants", "name email avatar _id");
 
     if (!updatedMeeting) {
@@ -697,5 +706,23 @@ export const deleteMeeting = async (meetingId: string) => {
   } catch (error) {
     console.error("Error in deleteMeeting:", error);
     throw { status: 500, message: "Internal server error" };
+  }
+};
+
+export const disconnectMemberSockets = async (
+  projectId: string,
+  memberId: string,
+): Promise<void> => {
+  const io = getIO();
+
+  for (const nsp of [io.of("/"), io.of("/whiteboard")]) {
+    const sockets = await nsp.in(projectId).fetchSockets();
+
+    for (const socket of sockets) {
+      if (socket.data.user?.id === memberId) {
+        socket.emit("removed_from_project", { projectId });
+        socket.disconnect(true);
+      }
+    }
   }
 };

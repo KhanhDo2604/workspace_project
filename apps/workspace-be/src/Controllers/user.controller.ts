@@ -8,6 +8,9 @@ import {
 import { getCurrentUser } from "../middleware/auth.middleware.js";
 import { isObjectId } from "../middleware/project-access.middleware.js";
 import projectModel from "../Models/project.model.js";
+import type { ChangeNameInput } from "../validate/user.schema.js";
+import { fileTypeFromBuffer } from "file-type";
+import { ALLOWED_AVATAR_TYPES } from "../middleware/upload.middleware.js";
 
 /**
  * Retrieve user information by user ID.
@@ -60,21 +63,16 @@ export const getUserController = async (req: Request, res: Response) => {
 export const changeUserNameController = async (req: Request, res: Response) => {
   try {
     const user = getCurrentUser(req);
-    const userId = user._id.toString();
-    const { newName } = req.body;
+    const { newName } = req.body as ChangeNameInput;
 
-    if (!userId) {
-      return res.status(401).json({ message: "Invalid param" });
-    }
-
-    const data = await changeUserName(userId, newName);
+    const data = await changeUserName(user._id.toString(), newName);
     if (!data.user) {
       return res.status(404).json({ message: "User not found" });
     }
-    return res.status(200).json({ user: data.user, message: data.message });
+    res.status(200).json({ user: data.user, message: data.message });
   } catch (error) {
     console.error("Error changing user name:", error);
-    return res.status(500).json({ message: "Internal server error" });
+    res.status(500).json({ message: "Internal server error" });
   }
 };
 
@@ -116,40 +114,35 @@ export const updateUserAvatarController = async (
 ) => {
   try {
     const user = getCurrentUser(req);
-    const userId = user._id.toString();
     const file = req.file;
 
-    if (!file) return res.status(400).json({ message: "No file uploaded" });
-    if (!userId) return res.status(400).json({ message: "User ID required" });
-
-    const uploadData = {
-      buffer: file.buffer,
-      mimeType: file.mimetype,
-      originalName: file.originalname,
-      size: file.size,
-    };
-
-    if (uploadData.size > 5 * 1024 * 1024) {
-      // Limit file size to 5MB
-      return res.status(400).json({ message: "File size exceeds 5MB limit" });
-    } else if (
-      !["image/jpeg", "image/png", "image/jpg"].includes(uploadData.mimeType)
-    ) {
-      // Validate file type
-      return res.status(400).json({
-        message: "Invalid file type. Only JPEG, JPG, and PNG are allowed.",
-      });
+    if (!file) {
+      res.status(400).json({ message: "No file uploaded" });
+      return;
     }
 
-    const updatedUser = await updateUserAvatar(userId, uploadData);
+    const detected = await fileTypeFromBuffer(file.buffer);
 
-    return res.status(200).json({
-      message: "Avatar updated successfully",
-      user: updatedUser,
+    if (!detected || !ALLOWED_AVATAR_TYPES.has(detected.mime)) {
+      res
+        .status(400)
+        .json({ message: "File content is not a supported image" });
+      return;
+    }
+
+    const updatedUser = await updateUserAvatar(user._id.toString(), {
+      buffer: file.buffer,
+      mimeType: detected.mime,
+      originalName: file.originalname,
+      size: file.size,
     });
+
+    res
+      .status(200)
+      .json({ message: "Avatar updated successfully", user: updatedUser });
   } catch (error: any) {
-    return res.status(error.status || 500).json({
-      message: error.message || "Internal Server Error",
-    });
+    res
+      .status(error.status || 500)
+      .json({ message: error.message || "Internal Server Error" });
   }
 };

@@ -1,6 +1,15 @@
 import { Server, type Socket } from "socket.io";
 
-let io: Server;
+let io: Server | undefined;
+
+export const setIO = (server: Server): void => {
+  io = server;
+};
+
+export const getIO = (): Server => {
+  if (!io) throw new Error("Socket.IO not initialized");
+  return io;
+};
 
 export const initializeSocket = (server: any) => {
   io = new Server(server, {
@@ -16,12 +25,5 @@ export const initializeSocket = (server: any) => {
     });
     socket.on("disconnect", () => {});
   });
-  return io;
-};
-
-export const getIO = () => {
-  if (!io) {
-    throw new Error("Socket.IO not initialized");
-  }
   return io;
 };
