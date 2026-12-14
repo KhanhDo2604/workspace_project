@@ -7,7 +7,7 @@ jest.mock("../../src/Models/user.model.ts", () => {
   return { __esModule: true, default: MockUserModel };
 });
 
-import { authMiddleware } from "../../src/middleware/auth.middleware.js";
+import { authenticate } from "../../src/middleware/auth.middleware.js";
 
 global.fetch = jest.fn();
 
@@ -27,7 +27,7 @@ describe("", () => {
   });
 
   it("should return 401 if no Authorization header", async () => {
-    await authMiddleware(mockReq, mockRes, mockNext);
+    await authenticate(mockReq, mockRes, mockNext);
 
     expect(mockRes.status).toHaveBeenCalledWith(401);
     expect(mockRes.json).toHaveBeenCalledWith({ message: "No token provided" });
@@ -38,7 +38,7 @@ describe("", () => {
     mockReq.headers["authorization"] = "Bearer invalid-token";
     (global.fetch as jest.Mock).mockResolvedValue({ ok: false });
 
-    await authMiddleware(mockReq, mockRes, mockNext);
+    await authenticate(mockReq, mockRes, mockNext);
 
     expect(mockRes.status).toHaveBeenCalledWith(401);
     expect(mockRes.json).toHaveBeenCalledWith({ message: "Invalid token" });
@@ -53,10 +53,10 @@ describe("", () => {
       json: jest.fn().mockResolvedValue(mockUser),
     });
 
-    await authMiddleware(mockReq, mockRes, mockNext);
+    await authenticate(mockReq, mockRes, mockNext);
 
     expect(mockNext).toHaveBeenCalled();
-    expect(mockReq.user).toEqual(mockUser);
+    expect(mockReq.auth).toEqual(mockUser);
     expect(mockRes.status).not.toHaveBeenCalled();
   });
 
@@ -69,7 +69,7 @@ describe("", () => {
       json: jest.fn().mockResolvedValue(mockUser),
     });
 
-    await authMiddleware(mockReq, mockRes, mockNext);
+    await authenticate(mockReq, mockRes, mockNext);
 
     expect(global.fetch).toHaveBeenCalledWith(
       expect.any(String),

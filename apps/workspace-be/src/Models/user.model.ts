@@ -1,4 +1,7 @@
-import mongoose from "mongoose";
+import mongoose, {
+  type HydratedDocument,
+  type InferSchemaType,
+} from "mongoose";
 
 const Schema = mongoose.Schema;
 
@@ -9,5 +12,8 @@ const userSchema = new Schema({
   keycloakId: { type: String, required: true, unique: true },
   personalSetting: { type: mongoose.Schema.Types.ObjectId, ref: "Setting" },
 });
+
+export type User = InferSchemaType<typeof userSchema>;
+export type UserDocument = HydratedDocument<User>;
 
 export default mongoose.model("User", userSchema, "User");

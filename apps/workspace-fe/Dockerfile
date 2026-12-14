@@ -33,6 +33,8 @@ RUN npm run build
 #serve NGINX
 FROM nginx:alpine AS runner
 
+RUN apk add --no-cache ca-certificates
+
 COPY --from=builder /app/apps/workspace-fe/dist /usr/share/nginx/html
 COPY apps/workspace-fe/nginx.conf /etc/nginx/conf.d/default.conf
 

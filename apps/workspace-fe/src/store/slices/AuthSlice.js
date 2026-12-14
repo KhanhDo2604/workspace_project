@@ -39,9 +39,9 @@ export const getUserInformation = createAsyncThunk('api/user', async (userId, th
 });
 
 /** Retrieves all tasks related to the current user. */
-export const getAllUsersTask = createAsyncThunk('api/users', async (userId, thunkAPI) => {
+export const getAllUsersTask = createAsyncThunk('api/users', async (thunkAPI) => {
     try {
-        const response = await getAllUsersTaskService(userId);
+        const response = await getAllUsersTaskService();
         return response;
     } catch (error) {
         return thunkAPI.rejectWithValue(error.message);
@@ -49,9 +49,9 @@ export const getAllUsersTask = createAsyncThunk('api/users', async (userId, thun
 });
 
 /** Updates a user's name or personal information. */
-export const changeUserInfo = createAsyncThunk('api/user/change_name', async ({ userId, newName }, thunkAPI) => {
+export const changeUserInfo = createAsyncThunk('api/user/change_name', async ({ newName }, thunkAPI) => {
     try {
-        const response = await changeUserInfoService(userId, newName);
+        const response = await changeUserInfoService(newName);
         return response;
     } catch (error) {
         return thunkAPI.rejectWithValue(error.message);
@@ -59,9 +59,9 @@ export const changeUserInfo = createAsyncThunk('api/user/change_name', async ({ 
 });
 
 /** Updates the user's profile avatar image. */
-export const updateUserAvatar = createAsyncThunk('api/user/change-avatar', async ({ userId, file }, thunkAPI) => {
+export const updateUserAvatar = createAsyncThunk('api/user/change-avatar', async ({ file }, thunkAPI) => {
     try {
-        const updatedUser = await updateUserAvatarService(userId, file);
+        const updatedUser = await updateUserAvatarService(file);
         return updatedUser;
     } catch (error) {
         return thunkAPI.rejectWithValue(error.message);
@@ -103,7 +103,7 @@ const authSlice = createSlice({
                     action.payload.avatar,
                     action.payload.name,
                     action.payload.email,
-                    state.token,
+                    action.payload.keycloakId,
                     action.payload.personalSetting,
                 );
                 state.message = null;

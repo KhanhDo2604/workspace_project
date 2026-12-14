@@ -10,14 +10,10 @@ export default {
   clearMocks: true,
   testMatch: ["**/tests/**/*.test.ts"],
   moduleNameMapper: {
-    "^(.*)\\.js$": "$1",
+    "^jose$": "<rootDir>/tests/mocks/jose.ts",
+    "^(\\.{1,2}/.*)\\.js$": "$1",
   },
   transform: {
-    "^.+\\.tsx?$": [
-      "ts-jest",
-      {
-        tsconfig: "tsconfig.test.json",
-      },
-    ],
+    "^.+\\.tsx?$": ["ts-jest", { tsconfig: "tsconfig.test.json" }],
   },
 };

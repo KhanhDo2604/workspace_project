@@ -19,7 +19,7 @@ function PersonalTaskPage() {
     // Fetch user tasks when the component mounts
     useEffect(() => {
         const fetchData = async () => {
-            await dispatch(getAllUsersTask(user.id)).unwrap();
+            await dispatch(getAllUsersTask()).unwrap();
         };
         fetchData();
     }, [dispatch, user.id]);

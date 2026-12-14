@@ -12,7 +12,7 @@ import bucket from "../firebase.js";
  * @param id - The unique identifier of the user.
  * @returns The user document with personal settings or null if not found.
  */
-export const getUserById = async (id: String) => {
+export const getUserById = async (id: string) => {
   try {
     const user = await userModel
       .findById(id)
@@ -31,7 +31,7 @@ export const getUserById = async (id: String) => {
  * @param newName - The new display name to update.
  * @returns A success message and the updated user document.
  */
-export const changeUserName = async (userId: String, newName: String) => {
+export const changeUserName = async (userId: string, newName: string) => {
   try {
     const user = await userModel.findByIdAndUpdate(
       userId,

@@ -1,9 +1,8 @@
-// tests/tsconfig.json
 {
   "compilerOptions": {
     "rootDir": "..",
     "module": "commonjs",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "target": "es2022",
     "types": ["jest", "node"],
     "esModuleInterop": true,

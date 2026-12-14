@@ -3,14 +3,7 @@ import privateRoutes from './routes';
 import { AuthenticationLayout, DefaultLayout } from './components/layout';
 import LoadingPage from './pages/LoadingPage';
 import { ReactKeycloakProvider } from '@react-keycloak/web';
-import Keycloak from 'keycloak-js';
-
-// eslint-disable-next-line react-refresh/only-export-components
-export const keycloak = new Keycloak({
-    url: import.meta.env.VITE_KEYCLOAK_URL,
-    realm: import.meta.env.VITE_KEYCLOAK_REALM,
-    clientId: import.meta.env.VITE_KEYCLOAK_CLIENT_ID,
-});
+import keycloak from './lib/keycloak';
 
 function App() {
     return (

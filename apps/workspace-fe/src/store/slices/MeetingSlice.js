@@ -58,9 +58,9 @@ export const updateMeeting = createAsyncThunk('project/update-meeting', async (m
  * Async thunk: Get meetings by user ID.
  * Calls backend API and returns list of meetings on success.
  */
-export const getMeetingsByUserId = createAsyncThunk('project/get-meetings', async (userId, thunkAPI) => {
+export const getMeetingsByUserId = createAsyncThunk('project/get-meetings', async (thunkAPI) => {
     try {
-        const data = await getMeetingsByUserIdService(userId);
+        const data = await getMeetingsByUserIdService();
 
         return data;
     } catch (error) {

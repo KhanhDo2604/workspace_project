@@ -22,8 +22,16 @@ import {
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import mongoSanitizer from "express-mongo-sanitize";
+import { requireUser } from "./middleware/auth.middleware.js";
+import { socketAuth } from "./middleware/socket-auth.middleware.js";
+import { setIO } from "./utils/socket.js";
+import {
+  errorHandler,
+  notFoundHandler,
+} from "./middleware/error.middleware.js";
+import { restoreScheduledMeetings } from "./Services/meeting-scheduler.js";
 
-// dotenv.config(); // Load environment variables from .env file
+dotenv.config(); // Load environment variables from .env file
 
 const app = express();
 const port = process.env.PORT;
@@ -46,7 +54,11 @@ const authLimiter = rateLimit({
   message: { message: "Too many login attempts, please try again later" },
 });
 
-const allowedOrigins: string[] = [process.env.CLIENT_URL || "http://localhost"];
+const allowedOrigins: string[] = [
+  process.env.CLIENT_URL || "http://localhost",
+  "https://workspace-fe.happysea-04483485.australiaeast.azurecontainerapps.io",
+  "http://localhost:5173",
+];
 
 /**
  * Immediately invoked async function to connect to MongoDB.
@@ -55,6 +67,7 @@ const allowedOrigins: string[] = [process.env.CLIENT_URL || "http://localhost"];
 (async function db() {
   try {
     await connection();
+    await restoreScheduledMeetings();
   } catch (error) {
     console.error("Database connection failed", error);
     process.exit(1);
@@ -76,6 +89,7 @@ const corsOptions: CorsOptions = {
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   credentials: true,
 };
+
 app.use(
   helmet({
     contentSecurityPolicy: {
@@ -106,9 +120,11 @@ app.use(mongoSanitizer());
 
 // Register REST API routes
 app.use("/api/auth", authLimiter, authRouter);
-app.use("/api/chat", chatRouter);
-app.use("/api/user", userRouter);
-app.use("/api/project", projectRouter);
+app.use("/api/chat", requireUser, chatRouter);
+app.use("/api/user", requireUser, userRouter);
+app.use("/api/project", requireUser, projectRouter);
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -117,6 +133,10 @@ const io = new Server(server, {
     methods: ["GET", "POST"],
   },
 });
+
+setIO(io);
+io.use(socketAuth);
+io.of("/whiteboard").use(socketAuth);
 
 /**
  * Register socket event handlers for chat, whiteboard, and meeting modules.

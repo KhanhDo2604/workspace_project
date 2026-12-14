@@ -5,17 +5,8 @@
 import http from '../api/http';
 import { keycloak } from '../App';
 
-export const syncUserService = async (token) => {
-    const { data } = await http.post(
-        '/api/auth/sync-user',
-        {},
-        {
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-            },
-        },
-    );
+export const syncUserService = async () => {
+    const { data } = await http.post('/api/auth/sync-user');
 
     return data;
 };

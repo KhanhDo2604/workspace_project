@@ -30,9 +30,9 @@ import TaskModel from '../../model/TaskModel';
  */
 export const createProject = createAsyncThunk(
     'api/project/create',
-    async ({ title, description, userId, color }, thunkAPI) => {
+    async ({ title, description, color }, thunkAPI) => {
         try {
-            const res = await createProjectService(title, description, userId, color);
+            const res = await createProjectService(title, description, color);
             return res;
         } catch (error) {
             return thunkAPI.rejectWithValue(error.message || 'Create project failed');
@@ -50,7 +50,6 @@ export const updateProject = createAsyncThunk('api/project/update', async (proje
             projectData.projectId,
             projectData.title,
             projectData.description,
-            projectData.participants,
         );
 
         return res;
@@ -76,9 +75,9 @@ export const deleteProject = createAsyncThunk('api/project/delete', async (proje
  * Async thunk: Get projects by user ID.
  * Calls backend API and returns list of projects on success.
  */
-export const getAllProjects = createAsyncThunk('api/project/user', async (userId, thunkAPI) => {
+export const getAllProjects = createAsyncThunk('api/project/user', async (thunkAPI) => {
     try {
-        const res = await getAllProjectsService(userId);
+        const res = await getAllProjectsService();
         return res;
     } catch (error) {
         return thunkAPI.rejectWithValue(error.message || 'Get all projects failed');

@@ -15,12 +15,11 @@ import TaskModel from '../model/TaskModel';
  * @param {string} color - Color code used to represent the project visually.
  * @returns {Promise<Object>} Newly created project data.
  */
-export const createProjectService = async (title, description, userId, color) => {
+export const createProjectService = async (title, description, color) => {
     try {
         const { data } = await http.post('/api/project/create', {
             title: title,
             description: description,
-            userId: userId,
             color: color,
         });
 
@@ -43,8 +42,7 @@ export const updateProjectService = async (projectId, title, description, partic
     try {
         const { data } = await http.put(`/api/project/update/${projectId}`, {
             title: title,
-            description: description,
-            participants: participants,
+            description: description
         });
         return ProjectModel.fromObject(data.project);
     } catch (error) {
@@ -73,9 +71,9 @@ export const deleteProjectService = async (projectId) => {
  * @param {string} userId - The user’s unique identifier.
  * @returns {Promise<Array>} List of project objects.
  */
-export const getAllProjectsService = async (userId) => {
+export const getAllProjectsService = async () => {
     try {
-        const { data } = await http.get(`/api/project/user/${userId}`);
+        const { data } = await http.get(`/api/project/user`);
         return data;
     } catch (error) {
         console.error('Error fetching projects:', error);

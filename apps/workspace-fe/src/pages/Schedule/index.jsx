@@ -30,7 +30,7 @@ function SchedulePage() {
      */
     useEffect(() => {
         const fetchMeetings = async () => {
-            await dispatch(getMeetingsByUserId(user.id)).unwrap();
+            await dispatch(getMeetingsByUserId()).unwrap();
         };
 
         fetchMeetings();

@@ -48,6 +48,7 @@ jobs:
 
   e2e-test:
     name: E2E Tests (Frontend)
+    if: vars.E2E_BASE_URL != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,7 +76,7 @@ jobs:
         run: npx playwright test
         working-directory: apps/workspace-fe
         env:
-          BASE_URL: ${{ secrets.STAGING_FRONTEND_URL }}
+          BASE_URL: ${{ vars.E2E_BASE_URL }}
           TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
           TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
 

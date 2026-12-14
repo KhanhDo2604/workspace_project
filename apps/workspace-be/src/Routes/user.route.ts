@@ -5,21 +5,20 @@ import {
   getUserTasksController,
   updateUserAvatarController,
 } from "../Controllers/user.controller.js";
-import multer from "multer";
+
+import { validateBody } from "../middleware/validate.middleware.js";
+import { changeNameSchema } from "../validate/user.schema.js";
+import { uploadAvatar } from "../middleware/upload.middleware.js";
 
 const userRouter = Router();
-const upload = multer();
 
-userRouter.get("/:id", getUserController);
-
-userRouter.get("/get-task/:userId", getUserTasksController);
-
-userRouter.put("/change_name/:userId", changeUserNameController);
-
-userRouter.post(
-  "/change-avatar",
-  upload.single("file"),
-  updateUserAvatarController
+userRouter.get("/get-task", getUserTasksController);
+userRouter.put(
+  "/change_name",
+  validateBody(changeNameSchema),
+  changeUserNameController,
 );
+userRouter.post("/change-avatar", uploadAvatar, updateUserAvatarController);
+userRouter.get("/:id", getUserController);
 
 export default userRouter;

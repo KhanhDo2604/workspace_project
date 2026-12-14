@@ -1,9 +1,4 @@
-/**
- * Axios HTTP instance configuration for the Collaborative Workspace frontend.
- * This module centralizes all HTTP request logic and automatically
- * attaches the authentication token (JWT) to every outbound request.
- * It ensures consistent API communication with the backend server.
- */
+import keycloak from '@/lib/keycloak';
 import axios from 'axios';
 
 // Create a pre-configured Axios instance with a common base URL
@@ -13,19 +8,26 @@ const http = axios.create({
     headers: { 'Content-Type': 'application/json' }, // All requests send/receive JSON data
 });
 
-/**
- * Before each request is sent, this interceptor checks whether
- * a valid JWT token exists in localStorage. If found, it attaches
- * the token to the Authorization header to authenticate the user.
- */
-http.interceptors.request.use((config) => {
-    const token = localStorage.getItem('token');
+http.interceptors.response.use(
+    (response) => response,
+    async (error) => {
+        const originalRequest = error.config;
 
-    // Attach the token to the Authorization header if available
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-});
+        if (error.response?.status !== 401 || originalRequest._retried) {
+            return Promise.reject(error);
+        }
+
+        originalRequest._retried = true;
+
+        try {
+            await keycloak.updateToken(-1);
+        } catch {
+            keycloak.login();
+            return Promise.reject(error);
+        }
+
+        return http(originalRequest);
+    },
+);
 
 export default http;
