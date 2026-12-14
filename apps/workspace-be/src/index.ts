@@ -25,6 +25,11 @@ import mongoSanitizer from "express-mongo-sanitize";
 import { requireUser } from "./middleware/auth.middleware.js";
 import { socketAuth } from "./middleware/socket-auth.middleware.js";
 import { setIO } from "./utils/socket.js";
+import {
+  errorHandler,
+  notFoundHandler,
+} from "./middleware/error.middleware.js";
+import { restoreScheduledMeetings } from "./Services/meeting-scheduler.js";
 
 dotenv.config(); // Load environment variables from .env file
 
@@ -62,6 +67,7 @@ const allowedOrigins: string[] = [
 (async function db() {
   try {
     await connection();
+    await restoreScheduledMeetings();
   } catch (error) {
     console.error("Database connection failed", error);
     process.exit(1);
@@ -117,6 +123,8 @@ app.use("/api/auth", authLimiter, authRouter);
 app.use("/api/chat", requireUser, chatRouter);
 app.use("/api/user", requireUser, userRouter);
 app.use("/api/project", requireUser, projectRouter);
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 const server = http.createServer(app);
 const io = new Server(server, {

@@ -10,8 +10,8 @@ const colorSchema = z
   .regex(/^#[0-9a-fA-F]{6}$/, "Color must be a hex code such as #FF0000");
 
 export const createProjectSchema = z.object({
-  description: descriptionSchema,
   title: titleSchema,
+  description: descriptionSchema,
   color: colorSchema.optional(),
 });
 

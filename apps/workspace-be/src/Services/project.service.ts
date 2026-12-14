@@ -1,37 +1,32 @@
 import mongoose from "mongoose";
+import type { Server, Socket } from "socket.io";
 import projectModel from "../Models/project.model.js";
 import taskModel from "../Models/task.model.js";
 import userModel from "../Models/user.model.js";
 import meetingModel from "../Models/meeting.model.js";
 import chatModel from "../Models/chat.model.js";
-import type { Server, Socket } from "socket.io";
-import schedule from "node-schedule";
 import { getIO } from "../utils/socket.js";
+import { HttpError } from "../utils/http-error.js";
 import {
   getSocketUser,
   withErrorHandling,
 } from "../middleware/socket-auth.middleware.js";
 import { isMemberOfProject } from "../middleware/project-access.middleware.js";
-import type { UpdateTaskInput } from "../validate/task.schema.js";
+import {
+  cancelMeetingStart,
+  scheduleMeetingStart,
+} from "./meeting-scheduler.js";
 import type {
   CreateMeetingInput,
   UpdateMeetingInput,
 } from "../validate/meeting.schema.js";
+import type { UpdateTaskInput } from "../validate/task.schema.js";
 
-/** Represents the payload when a user joins a meeting room. */
-interface JoinRoomPayload {
-  roomId: string;
-  peerId: string;
-  userName: string;
-  avatar?: string;
-}
-
-/** Describes a connected user’s real-time state within a meeting room. */
 type RoomUser = {
   userName: string;
+  avatar: string;
   isMicOn: boolean;
   isCamOn: boolean;
-  avatar?: string;
 };
 
 interface MeetingSession {
@@ -39,42 +34,28 @@ interface MeetingSession {
   peerId: string;
 }
 
-const roomUsers = new Map<string, Map<string, RoomUser>>(); // roomId -> peerId -> user
-const roomPeers = new Map<string, Map<string, string>>(); // roomId -> peerId -> socketId
-const whiteboardSnapshots = new Map<string, string>(); // roomId -> lastCanvasBase64
-const whiteboards = new Map<string, string>(); // roomId → last canvas snapshot
-const meetingStates: Record<string, boolean> = {}; // projectId → instant meeting state
+const roomUsers = new Map<string, Map<string, RoomUser>>();
+const roomPeers = new Map<string, Map<string, string>>();
+const whiteboards = new Map<string, string>();
+const meetingStates: Record<string, boolean> = {};
 
-/**
- * Retrieves the socket ID for a given peer in a specific room.
- * @param roomId - The room identifier.
- * @param peerId - The unique peer identifier.
- * @returns The socket ID or undefined if not found.
- */
-function getSocketId(roomId: string, peerId: string): string | undefined {
-  return roomPeers.get(roomId)?.get(peerId);
-}
+const toObjectId = (id: string) => new mongoose.Types.ObjectId(id);
+const notFound = (resource: string) =>
+  new HttpError(404, `${resource} not found`);
 
-/**
- * Cleans up empty rooms from the server state once all users leave.
- * @param roomId - The ID of the room to check.
- */
+const getMeetingSession = (socket: Socket) =>
+  socket.data.meeting as MeetingSession | undefined;
+
+const getSocketId = (roomId: string, peerId: unknown) =>
+  typeof peerId === "string" ? roomPeers.get(roomId)?.get(peerId) : undefined;
+
 function cleanupRoomIfEmpty(roomId: string) {
-  const peers = roomPeers.get(roomId);
-  const users = roomUsers.get(roomId);
-  const empty = (!peers || peers.size === 0) && (!users || users.size === 0);
-
-  if (empty) {
+  if (!roomPeers.get(roomId)?.size) {
     roomPeers.delete(roomId);
     roomUsers.delete(roomId);
-    whiteboardSnapshots.delete(roomId);
   }
 }
 
-/**
- * Registers socket event handlers for collaborative whiteboard updates.
- * @param io - The main Socket.IO server instance.
- */
 export function registerWhiteboardHandlers(io: Server) {
   const nsp = io.of("/whiteboard");
 
@@ -86,6 +67,7 @@ export function registerWhiteboardHandlers(io: Server) {
         if (!(await isMemberOfProject(user.id, roomId))) return;
 
         const room = roomId as string;
+        socket.data.whiteboardRoom = room;
         socket.join(room);
 
         const last = whiteboards.get(room);
@@ -93,120 +75,116 @@ export function registerWhiteboardHandlers(io: Server) {
       }),
     );
 
-    socket.on("drawing-data", (data: string) => {
-      const roomId = Array.from(socket.rooms).find((r) => r !== socket.id);
-      if (!roomId) return;
-      whiteboards.set(roomId, data);
+    socket.on("drawing-data", (data: unknown) => {
+      const room = socket.data.whiteboardRoom as string | undefined;
+      if (!room || typeof data !== "string") return;
 
-      socket.to(roomId).emit("canvas-data", data);
+      whiteboards.set(room, data);
+      socket.to(room).emit("canvas-data", data);
     });
 
-    socket.on("disconnect", () => {
-      console.log("Whiteboard disconnected");
+    socket.on("disconnecting", () => {
+      const room = socket.data.whiteboardRoom as string | undefined;
+      if (room && nsp.adapter.rooms.get(room)?.size === 1) {
+        whiteboards.delete(room);
+      }
     });
   });
 }
 
-/** Registers socket event handlers for meeting functionalities including user connections, signaling, and whiteboard snapshots.
- * @param io - The main Socket.IO server instance.
- */
 export function registerMeetingHandlers(io: Server) {
   io.on("connection", (socket: Socket) => {
-    socket.on("canvasImage", ({ data }: { data: string }) => {
-      const session = socket.data.meeting as MeetingSession | undefined;
-      if (!session) return;
-
-      whiteboardSnapshots.set(session.roomId, data);
-      socket.to(session.roomId).emit("canvasImage", { data });
-    });
-
     socket.on(
       "join-room",
       withErrorHandling(
         async ({ roomId, peerId }: { roomId: unknown; peerId: unknown }) => {
+          if (getMeetingSession(socket)) return;
+          if (typeof peerId !== "string" || peerId.length > 64) return;
+
           const user = getSocketUser(socket);
-          if (typeof peerId !== "string") return;
           if (!(await isMemberOfProject(user.id, roomId))) return;
 
           const room = roomId as string;
-          if (socket.rooms.has(room)) return;
+          const peers = roomPeers.get(room) ?? new Map<string, string>();
+          const users = roomUsers.get(room) ?? new Map<string, RoomUser>();
+          if (peers.has(peerId)) return;
 
-          if (!roomPeers.has(room)) roomPeers.set(room, new Map());
-          if (!roomUsers.has(room)) roomUsers.set(room, new Map());
-
-          roomPeers.get(room)!.set(peerId, socket.id);
-          roomUsers.get(room)!.set(peerId, {
+          const me: RoomUser = {
             userName: user.name,
             avatar: user.avatar,
             isMicOn: true,
             isCamOn: true,
-          });
+          };
+
+          peers.set(peerId, socket.id);
+          users.set(peerId, me);
+          roomPeers.set(room, peers);
+          roomUsers.set(room, users);
 
           const session: MeetingSession = { roomId: room, peerId };
           socket.data.meeting = session;
           socket.join(room);
 
-          const otherUsers = Array.from(roomUsers.get(room)!.entries())
+          const otherUsers = Array.from(users.entries())
             .filter(([pid]) => pid !== peerId)
             .map(([pid, info]) => ({ peerId: pid, ...info }));
 
           socket.emit("room-users", otherUsers);
-          socket.to(room).emit("user-connected", {
-            peerId,
-            userName: user.name,
-            avatar: user.avatar,
-            isMicOn: true,
-            isCamOn: true,
-          });
-
-          const last = whiteboardSnapshots.get(room);
-          if (last) socket.emit("canvasImage", { data: last });
-
-          socket.on("offer", ({ to, offer }) => {
-            const target = getSocketId(room, to);
-            if (target) io.to(target).emit("offer", { from: peerId, offer });
-          });
-
-          socket.on("answer", ({ to, answer }) => {
-            const target = getSocketId(room, to);
-            if (target) io.to(target).emit("answer", { from: peerId, answer });
-          });
-
-          socket.on("candidate", ({ to, candidate }) => {
-            const target = getSocketId(room, to);
-            if (target)
-              io.to(target).emit("candidate", { from: peerId, candidate });
-          });
-
-          socket.on("update-status", ({ isMicOn, isCamOn }) => {
-            const roomUser = roomUsers.get(room)?.get(peerId);
-            if (roomUser) {
-              if (typeof isMicOn === "boolean") roomUser.isMicOn = isMicOn;
-              if (typeof isCamOn === "boolean") roomUser.isCamOn = isCamOn;
-            }
-
-            socket.to(room).emit("user-status-updated", {
-              peerId,
-              ...(typeof isMicOn === "boolean" ? { isMicOn } : {}),
-              ...(typeof isCamOn === "boolean" ? { isCamOn } : {}),
-            });
-          });
-
-          socket.on("disconnect", () => {
-            roomPeers.get(room)?.delete(peerId);
-            roomUsers.get(room)?.delete(peerId);
-            socket.to(room).emit("user-disconnected", { peerId });
-            cleanupRoomIfEmpty(room);
-          });
+          socket.to(room).emit("user-connected", { peerId, ...me });
         },
       ),
     );
+
+    for (const event of ["offer", "answer", "candidate"] as const) {
+      socket.on(event, (payload: Record<string, unknown> | undefined) => {
+        const session = getMeetingSession(socket);
+        if (!session || !payload) return;
+
+        const target = getSocketId(session.roomId, payload.to);
+        if (target) {
+          io.to(target).emit(event, {
+            from: session.peerId,
+            [event]: payload[event],
+          });
+        }
+      });
+    }
+
+    socket.on(
+      "update-status",
+      (payload: { isMicOn?: unknown; isCamOn?: unknown } = {}) => {
+        const session = getMeetingSession(socket);
+        if (!session) return;
+
+        const roomUser = roomUsers.get(session.roomId)?.get(session.peerId);
+        const changes: Partial<Pick<RoomUser, "isMicOn" | "isCamOn">> = {};
+        if (typeof payload.isMicOn === "boolean")
+          changes.isMicOn = payload.isMicOn;
+        if (typeof payload.isCamOn === "boolean")
+          changes.isCamOn = payload.isCamOn;
+
+        if (roomUser) Object.assign(roomUser, changes);
+        socket.to(session.roomId).emit("user-status-updated", {
+          peerId: session.peerId,
+          ...changes,
+        });
+      },
+    );
+
+    socket.on("disconnect", () => {
+      const session = getMeetingSession(socket);
+      if (!session) return;
+
+      roomPeers.get(session.roomId)?.delete(session.peerId);
+      roomUsers.get(session.roomId)?.delete(session.peerId);
+      socket
+        .to(session.roomId)
+        .emit("user-disconnected", { peerId: session.peerId });
+      cleanupRoomIfEmpty(session.roomId);
+    });
   });
 }
 
-/** Initializes and manages the instant meeting state for projects using Socket.IO.
- * @param io - The main Socket.IO server instance.
- */
 export const instantiateMeetingState = (io: Server) => {
   io.on("connection", (socket: Socket) => {
     socket.on(
@@ -230,227 +208,108 @@ export const instantiateMeetingState = (io: Server) => {
   });
 };
 
-// Project services
-/** Retrieves all projects associated with a specific user, including host and participant details.
- * @param userId - The ID of the user whose projects are to be fetched.
- * @returns An array of projects or an empty array if none are found.
- */
-export const getAllProject = async (userId: string) => {
-  try {
-    const projects = await projectModel
-      .find({
-        participants: new mongoose.Types.ObjectId(userId),
-      })
-      .populate("host", "name email _id")
-      .populate("participants", "name email avatar _id");
+export const getAllProject = async (userId: string) =>
+  projectModel
+    .find({ participants: toObjectId(userId) })
+    .populate("host", "name email _id")
+    .populate("participants", "name email avatar _id");
 
-    if (!projects || projects.length === 0) {
-      return [];
-    }
-
-    return projects;
-  } catch (error) {
-    console.error("Error in getAllProjectsWithMembers:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
-};
-
-/**
- * Adds a new member to a project using their email address.
- * @param projectId - The ID of the project.
- * @param email - The email of the user to add.
- * @returns Updated project information or error message.
- */
 export const addMemberToProject = async (projectId: string, email: string) => {
-  try {
-    const project = await projectModel.findById(projectId);
-    if (!project) {
-      return { status: 404, message: "Project not found" };
-    }
+  const user = await userModel.findOne({ email }).select("name email avatar");
+  if (!user) throw notFound("User");
 
-    const user = await userModel.findOne({ email }).select("-password");
+  const project = await projectModel
+    .findByIdAndUpdate(
+      projectId,
+      { $addToSet: { participants: user._id } },
+      { new: true },
+    )
+    .populate("participants", "name email _id avatar");
+  if (!project) throw notFound("Project");
 
-    if (!user) {
-      return { status: 404, message: "User not found" };
-    }
-
-    const newProject = await projectModel
-      .findByIdAndUpdate(
-        projectId,
-        { $addToSet: { participants: new mongoose.Types.ObjectId(user._id) } },
-        { new: true },
-      )
-      .populate("participants", "name email _id avatar");
-
-    return {
-      status: 200,
-      message: "Member added successfully",
-      project: newProject,
-      user: user,
-    };
-  } catch (error) {
-    console.error("Error in addMemberToProject:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  return { project, user };
 };
 
-/** Removes a member from a project and updates related tasks and meetings.
- * @param projectId - The ID of the project.
- * @param memberId - The ID of the member to remove.
- * @returns Updated project information or error message.
- */
 export const removeMemberFromProject = async (
   projectId: string,
   memberId: string,
 ) => {
-  try {
-    const result = await projectModel.findByIdAndUpdate(
-      { _id: projectId },
-      { $pull: { participants: new mongoose.Types.ObjectId(memberId) } },
-      { new: true },
-    );
+  const memberObjectId = toObjectId(memberId);
 
-    if (!result) {
-      return { status: 404, message: "Project not found" };
-    }
+  const project = await projectModel.findByIdAndUpdate(
+    projectId,
+    { $pull: { participants: memberObjectId } },
+    { new: true },
+  );
+  if (!project) throw notFound("Project");
 
-    await taskModel.updateMany(
+  await Promise.all([
+    taskModel.updateMany(
       { project: projectId },
-      { $pull: { userIds: new mongoose.Types.ObjectId(memberId) } },
-    );
+      { $pull: { userIds: memberObjectId } },
+    ),
+    meetingModel.updateMany(
+      { projectId },
+      { $pull: { participants: memberObjectId } },
+    ),
+  ]);
 
-    await meetingModel.updateMany(
-      { projectId: projectId },
-      { $pull: { participants: new mongoose.Types.ObjectId(memberId) } },
-    );
-
-    return {
-      status: 200,
-      message: "Member removed successfully",
-      project: result,
-    };
-  } catch (error) {
-    console.error("Error in removeMemberFromProject:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  return project;
 };
 
-/**
- * Retrieves all projects associated with a specific user, including host and participant details.
- * @param userId - The ID of the user whose projects are to be fetched.
- * @param title - The title of the new project.
- * @param color - The color associated with the new project.
- * @returns new project.
- */
 export const createProject = async (
   userId: string,
   description: string,
   title: string,
   color?: string,
 ) => {
-  try {
-    const project = await new projectModel({
-      title,
-      description,
-      color,
-      host: new mongoose.Types.ObjectId(userId),
-      participants: [new mongoose.Types.ObjectId(userId)],
-    }).save();
+  const project = await new projectModel({
+    title,
+    description,
+    color,
+    host: toObjectId(userId),
+    participants: [toObjectId(userId)],
+  }).save();
 
-    await project.populate("host", "name email _id");
-    await project.populate("participants", "name email avatar _id");
-
-    return { message: "Create project successfully", project };
-  } catch (error) {
-    console.error("Error in createProject:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  await project.populate("host", "name email _id");
+  await project.populate("participants", "name email avatar _id");
+  return project;
 };
 
-/**
- * Updates project details including title, name, and participants.
- * @param projectId - The ID of the project to update.
- * @param title - The new title for the project.
- * @param participants - The updated list of participants.
- * @returns The updated project information or an error message.
- */
 export const updateProject = async (
   projectId: string,
   title: string,
   description: string,
 ) => {
-  try {
-    const project = await projectModel.findByIdAndUpdate(
-      projectId,
-      { title, description },
-      { new: true },
-    );
-    if (!project) {
-      return { status: 404, message: "Project not found" };
-    }
-    return { status: 200, project };
-  } catch (error) {
-    console.error("Error in updateProject:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  const project = await projectModel.findByIdAndUpdate(
+    projectId,
+    { title, description },
+    { new: true },
+  );
+  if (!project) throw notFound("Project");
+  return project;
 };
 
-/**
- * Deletes project details by ID.
- * @param projectId - The ID of the project to delete.
- * @returns The project id or an error message.
- */
 export const deleteProject = async (projectId: string) => {
-  try {
-    const result = await projectModel.findByIdAndDelete(projectId);
-    if (!result) {
-      return { status: 404, message: "Project not found" };
-    }
+  const project = await projectModel.findByIdAndDelete(projectId);
+  if (!project) throw notFound("Project");
 
-    await taskModel.deleteMany({ project: projectId });
-    await meetingModel.deleteMany({ projectId: projectId });
-    await chatModel.deleteMany({ projectId: projectId });
+  const meetings = await meetingModel.find({ projectId }).select("_id").lean();
+  meetings.forEach((meeting) => cancelMeetingStart(meeting._id.toString()));
 
-    return {
-      status: 200,
-      message: "Project deleted successfully",
-      projectId: projectId,
-    };
-  } catch (error) {
-    console.error("Error in deleteProject:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  await Promise.all([
+    taskModel.deleteMany({ project: projectId }),
+    meetingModel.deleteMany({ projectId }),
+    chatModel.deleteMany({ projectId }),
+  ]);
 };
 
-// Task services
-/**
- * Retrieve all tasks belonging to a specific project.
- * @param projectId - The unique identifier of the project.
- * @returns Object containing status code and an array of tasks.
- */
-export const getProjectTasks = async (projectId: string) => {
-  try {
-    const tasks = await taskModel
-      .find({ project: new mongoose.Types.ObjectId(projectId) })
-      .populate("userIds", "name email _id")
-      .populate("project", "title description _id");
-    return { status: 200, tasks };
-  } catch (error) {
-    throw { status: 500, message: "Internal server error" };
-  }
-};
+export const getProjectTasks = async (projectId: string) =>
+  taskModel
+    .find({ project: toObjectId(projectId) })
+    .populate("userIds", "name email _id")
+    .populate("project", "title description _id");
 
-/**
- * Create a new task under a given project.
- * @param userIds - Array of user IDs assigned to the task.
- * @param project - The project ID to which this task belongs.
- * @param title - The title of the task.
- * @param description - Description or notes about the task.
- * @param startDay - Start date in UNIX timestamp (seconds).
- * @param dueDay - Due date in UNIX timestamp (seconds).
- * @param types - Optional list of task tags or categories.
- * @returns Object containing status code and created task.
- */
 export const createTask = async (
   userIds: string[],
   project: string,
@@ -460,253 +319,95 @@ export const createTask = async (
   dueDay: number,
   types: string[] = [],
 ) => {
-  try {
-    let task = await new taskModel({
-      userIds: userIds.map((id) => new mongoose.Types.ObjectId(id)),
-      project: new mongoose.Types.ObjectId(project),
-      title: title,
-      description: description,
-      startDay: startDay,
-      dueDay: dueDay,
-      types: types,
-    }).save();
+  const task = await new taskModel({
+    userIds: userIds.map(toObjectId),
+    project: toObjectId(project),
+    title,
+    description,
+    startDay,
+    dueDay,
+    types,
+  }).save();
 
-    await task.populate("userIds", "name email _id");
-
-    return { status: 201, task };
-  } catch (error) {
-    console.error("Error in createTask:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  await task.populate("userIds", "name email _id");
+  return task;
 };
 
-/**
- * Update an existing task by its ID.
- * Supports updating title, assigned users, timeline, and status.
- * @param taskId - Task identifier.
- * @param userIds - Optional array of assigned user IDs.
- * @param title - Optional updated title.
- * @param description - Optional updated description.
- * @param startDay - Optional new start date.
- * @param dueDay - Optional new due date.
- * @param types - Optional list of task categories.
- * @param status - Optional numeric status code.
- * @returns Updated task document or not found message.
- */
 export const updateTask = async (taskId: string, changes: UpdateTaskInput) => {
-  try {
-    const updatedTask = await taskModel.findByIdAndUpdate(
-      taskId,
-      {
-        ...changes,
-        userIds: changes.userIds?.map((id) => new mongoose.Types.ObjectId(id)),
-      },
-      {
-        new: true,
-      },
-    );
-
-    if (!updatedTask) {
-      return { status: 404, message: "Task not found" };
-    }
-    return { status: 200, task: updatedTask };
-  } catch (error) {
-    console.error("Error in updateTask:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  const task = await taskModel.findByIdAndUpdate(
+    taskId,
+    { ...changes, userIds: changes.userIds?.map(toObjectId) },
+    { new: true },
+  );
+  if (!task) throw notFound("Task");
+  return task;
 };
 
-/**
- * Update only the status of a specific task.
- * @param taskId - Task identifier.
- * @param status - New numeric status code.
- * @returns Updated task document or 404 if not found.
- */
 export const updateTaskStatus = async (taskId: string, status: number) => {
-  try {
-    const updatedTask = await taskModel.findByIdAndUpdate(
-      taskId,
-      { status: status },
-      { new: true },
-    );
-
-    if (!updatedTask) {
-      return { status: 404, message: "Task not found" };
-    }
-    return { status: 200, task: updatedTask };
-  } catch (error) {
-    console.error("Error in updateTaskStatus:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  const task = await taskModel.findByIdAndUpdate(
+    taskId,
+    { status },
+    { new: true },
+  );
+  if (!task) throw notFound("Task");
+  return task;
 };
 
-/**
- * Delete a task permanently by ID.
- * @param taskId - The unique identifier of the task to delete.
- * @returns Success or not-found message with corresponding status.
- */
 export const deleteTask = async (taskId: string) => {
-  try {
-    const result = await taskModel.deleteOne({ _id: taskId });
-    if (result.deletedCount === 0) {
-      return { status: 404, message: "Task not found" };
-    }
-    return {
-      status: 200,
-      message: "Task deleted successfully",
-      taskId: taskId,
-    };
-  } catch (error) {
-    console.error("Error in deleteTask:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  const result = await taskModel.deleteOne({ _id: taskId });
+  if (result.deletedCount === 0) throw notFound("Task");
 };
 
-//Meeting services
-/**
- * Get all meetings a specific user is participating in.
- * @param userId - User identifier.
- * @returns Array of meeting documents.
- */
-export const getProjectMeetingsByUserId = async (userId: string) => {
-  try {
-    const meetings = await meetingModel
-      .find({
-        participants: new mongoose.Types.ObjectId(userId),
-      })
-      .populate("participants", "name email avatar _id");
+export const getProjectMeetingsByUserId = async (userId: string) =>
+  meetingModel
+    .find({ participants: toObjectId(userId) })
+    .populate("participants", "name email avatar _id");
 
-    return { status: 200, meetings };
-  } catch (error) {
-    console.error("Error in getProjectMeetings:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
-};
+export const getProjectMeetings = async (projectId: string) =>
+  meetingModel
+    .find({ projectId: toObjectId(projectId) })
+    .populate("participants", "name email avatar _id");
 
-/**
- * Retrieve all meetings for a specific project.
- * @param projectId - The unique identifier of the project.
- * @returns Array of meeting documents with participant details.
- */
-export const getProjectMeetings = async (projectId: string) => {
-  try {
-    const meetings = await meetingModel
-      .find({
-        projectId: new mongoose.Types.ObjectId(projectId),
-      })
-      .populate("participants", "name email avatar _id");
-
-    return { status: 200, meetings };
-  } catch (error) {
-    console.error("Error in getProjectMeetings:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
-};
-
-/**
- * Create a new meeting and assign participants.
- * @param projectId - Project ID for which the meeting is created.
- * @param title - Meeting title.
- * @param startTime - Start time in UNIX timestamp (seconds).
- * @param endTime - End time in UNIX timestamp (seconds).
- * @param participants - List of user IDs invited to the meeting.
- * @param userId - The ID of the host user.
- * @returns Newly created meeting document.
- */
 export const createMeeting = async (
   projectId: string,
   input: CreateMeetingInput,
   hostId: string,
 ) => {
-  try {
-    const newMeeting = await new meetingModel({
-      projectId: new mongoose.Types.ObjectId(projectId),
-      ...input,
-      host: new mongoose.Types.ObjectId(hostId),
-    }).save();
+  const meeting = await new meetingModel({
+    projectId: toObjectId(projectId),
+    title: input.title,
+    startTime: input.startTime,
+    endTime: input.endTime,
+    participants: input.participants.map(toObjectId),
+    host: toObjectId(hostId),
+  }).save();
 
-    await newMeeting.populate("participants", "name email avatar _id");
-
-    schedule.scheduleJob(new Date(input.startTime * 1000), () => {
-      getIO().to(projectId).emit("meeting_started", {
-        meetingId: newMeeting._id,
-        projectId,
-        title: input.title,
-        startTime: input.startTime,
-        endTime: input.endTime,
-      });
-    });
-
-    return { status: 201, meeting: newMeeting };
-  } catch (error) {
-    console.error("Error in createMeeting:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  await meeting.populate("participants", "name email avatar _id");
+  scheduleMeetingStart(meeting);
+  return meeting;
 };
 
-// export const scheduledMeetingStart = async (meetingId: string) => {
-//   try {
-//     return true;
-//   } catch (error) {
-//     console.error("Error in scheduledMeetingStart:", error);
-//   }
-// };
-
-/**
- * Update an existing meeting’s details such as title, time, or participants.
- * @param meetingId - Meeting identifier.
- * @param updateData - Object containing fields to update.
- * @returns Updated meeting document or error if not found.
- */
 export const updateMeeting = async (
   meetingId: string,
   changes: UpdateMeetingInput,
 ) => {
-  try {
-    const updatedMeeting = await meetingModel
-      .findByIdAndUpdate(
-        meetingId,
-        {
-          ...changes,
-          participants: changes.participants?.map(
-            (id) => new mongoose.Types.ObjectId(id),
-          ),
-        },
-        { new: true },
-      )
-      .populate("participants", "name email avatar _id");
+  const meeting = await meetingModel
+    .findByIdAndUpdate(
+      meetingId,
+      { ...changes, participants: changes.participants?.map(toObjectId) },
+      { new: true },
+    )
+    .populate("participants", "name email avatar _id");
+  if (!meeting) throw notFound("Meeting");
 
-    if (!updatedMeeting) {
-      return { status: 404, message: "Meeting not found" };
-    }
-
-    return { status: 200, meeting: updatedMeeting };
-  } catch (error) {
-    console.error("Error in updateMeeting:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  scheduleMeetingStart(meeting);
+  return meeting;
 };
 
-/**
- * Delete a meeting permanently by ID.
- * @param meetingId - The unique identifier of the meeting to delete.
- * @returns Success or not-found message with corresponding status.
- */
 export const deleteMeeting = async (meetingId: string) => {
-  try {
-    const result = await meetingModel.deleteOne({ _id: meetingId });
-    if (result.deletedCount === 0) {
-      return { status: 404, message: "Meeting not found" };
-    }
-    return {
-      status: 200,
-      message: "Meeting deleted successfully",
-      meetingId: meetingId,
-    };
-  } catch (error) {
-    console.error("Error in deleteMeeting:", error);
-    throw { status: 500, message: "Internal server error" };
-  }
+  const result = await meetingModel.deleteOne({ _id: meetingId });
+  if (result.deletedCount === 0) throw notFound("Meeting");
+  cancelMeetingStart(meetingId);
 };
 
 export const disconnectMemberSockets = async (

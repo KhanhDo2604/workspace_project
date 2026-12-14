@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { getChatInProject } from "../Services/chat.service.js";
 import {
   addMemberToProject,
   createMeeting,
@@ -18,17 +19,12 @@ import {
   updateTask,
   updateTaskStatus,
 } from "../Services/project.service.js";
-import { getChatInProject } from "../Services/chat.service.js";
 import { getCurrentUser } from "../middleware/auth.middleware.js";
 import {
   areProjectMembers,
   getProject,
 } from "../middleware/project-access.middleware.js";
-import type {
-  CreateTaskInput,
-  UpdateTaskInput,
-  UpdateTaskStatusInput,
-} from "../validate/task.schema.js";
+import { HttpError } from "../utils/http-error.js";
 import type {
   AddMemberInput,
   CreateProjectInput,
@@ -36,448 +32,182 @@ import type {
   UpdateProjectInput,
 } from "../validate/project.schema.js";
 import type {
+  CreateTaskInput,
+  UpdateTaskInput,
+  UpdateTaskStatusInput,
+} from "../validate/task.schema.js";
+import type {
   CreateMeetingInput,
   UpdateMeetingInput,
 } from "../validate/meeting.schema.js";
 
-/**
- * Get all projects belonging to a specific user.
- * @route   GET /api/project/user
- */
-export const getAllProjectsController = async (req: Request, res: Response) => {
-  const user = getCurrentUser(req);
-  const projects = await getAllProject(user._id.toString());
+const currentUserId = (req: Request) => getCurrentUser(req)._id.toString();
+const currentProjectId = (req: Request) => getProject(req)._id.toString();
+const param = (req: Request, name: string) => req.params[name] as string;
 
-  res.status(200).json({ message: "Success", projects });
+const assertProjectMembers = (
+  req: Request,
+  userIds: string[] | undefined,
+  label: string,
+) => {
+  if (userIds && !areProjectMembers(getProject(req), userIds)) {
+    throw new HttpError(400, `All ${label} must be project members`);
+  }
 };
 
-/**
- * Retrieve chat messages belonging to a specific project.
- * @route   GET /api/project/get-chat/:projectId
- */
+export const getAllProjectsController = async (req: Request, res: Response) => {
+  const projects = await getAllProject(currentUserId(req));
+  res.json({ message: "Success", projects });
+};
+
 export const getChatInProjectController = async (
   req: Request,
   res: Response,
 ) => {
-  try {
-    const { projectId } = req.params;
-    if (!projectId) {
-      return res.status(400).json({ message: "No projectId provided" });
-    }
-
-    const chat = await getChatInProject(projectId as string);
-    res.status(200).json({ message: "Success", chat });
-  } catch (error: Error | any) {
-    res
-      .status(500)
-      .json({ message: "Error fetching chat", error: error.message });
-  }
+  const chat = await getChatInProject(currentProjectId(req));
+  res.json({ message: "Success", chat });
 };
 
-/**
- * Create a new project and associate it with a user.
- * @route   POST /api/project/create
- */
 export const createProjectController = async (req: Request, res: Response) => {
-  try {
-    const user = getCurrentUser(req);
-    const { description, title, color } = req.body as CreateProjectInput;
-
-    const result = await createProject(
-      user._id.toString(),
-      description,
-      title,
-      color,
-    );
-    res.json({ message: result.message, project: result.project });
-  } catch (error: any) {
-    res
-      .status(500)
-      .json({ message: "Error creating project", error: error.message });
-  }
+  const { title, description, color } = req.body as CreateProjectInput;
+  const project = await createProject(
+    currentUserId(req),
+    description,
+    title,
+    color,
+  );
+  res.status(201).json({ message: "Create project successfully", project });
 };
 
-/**
- * Update an existing project’s information.
- * @route   PUT /api/project/update/:projectId
- */
 export const updateProjectController = async (req: Request, res: Response) => {
-  try {
-    const project = getProject(req);
-    const { title, description } = req.body as UpdateProjectInput;
-
-    const result = await updateProject(
-      project._id.toString(),
-      title,
-      description,
-    );
-    res
-      .status(result.status)
-      .json({ message: "Project updated", project: result.project });
-  } catch (error: any) {
-    res
-      .status(500)
-      .json({ message: "Error updating project", error: error.message });
-  }
+  const { title, description } = req.body as UpdateProjectInput;
+  const project = await updateProject(
+    currentProjectId(req),
+    title,
+    description,
+  );
+  res.json({ message: "Project updated", project });
 };
 
-/**
- * Delete an existing project by ID.
- * @route   DELETE /api/project/delete/:projectId
- */
 export const deleteProjectController = async (req: Request, res: Response) => {
-  try {
-    const { projectId } = req.params;
-    if (!projectId) {
-      return res.status(400).json({ message: "No projectId provided" });
-    }
-
-    const result = await deleteProject(projectId as string);
-    res
-      .status(result.status)
-      .json({ message: result.message, projectId: result.projectId });
-  } catch (error: Error | any) {
-    res
-      .status(500)
-      .json({ message: "Error deleting project", error: error.message });
-  }
+  const projectId = currentProjectId(req);
+  await deleteProject(projectId);
+  res.json({ message: "Project deleted successfully", projectId });
 };
 
-/**
- * Add a new member to a project using their email address.
- * @route   PUT /api/project/add-member
- */
 export const addMemberToProjectController = async (
   req: Request,
   res: Response,
 ) => {
-  try {
-    const project = getProject(req);
-    const { email } = req.body as AddMemberInput;
-
-    const result = await addMemberToProject(project._id.toString(), email);
-    res.status(result.status).json({
-      message: result.message,
-      project: result.project,
-      user: result.user,
-    });
-  } catch (error: Error | any) {
-    res
-      .status(500)
-      .json({ message: "Error adding member", error: error.message });
-  }
+  const { email } = req.body as AddMemberInput;
+  const { project, user } = await addMemberToProject(
+    currentProjectId(req),
+    email,
+  );
+  res.json({ message: "Member added successfully", project, user });
 };
 
-/**
- * Remove a member from a project.
- * @route PUT /api/project/remove-member
- */
 export const removeMemberFromProjectController = async (
   req: Request,
   res: Response,
 ) => {
-  try {
-    const project = getProject(req);
-    const { memberId } = req.body as RemoveMemberInput;
+  const projectId = currentProjectId(req);
+  const { memberId } = req.body as RemoveMemberInput;
 
-    if (project.host.equals(memberId)) {
-      res.status(400).json({ message: "The project host cannot be removed" });
-      return;
-    }
-
-    const result = await removeMemberFromProject(
-      project._id.toString(),
-      memberId,
-    );
-
-    if (result.status === 200) {
-      await disconnectMemberSockets(project._id.toString(), memberId);
-    }
-
-    res
-      .status(result.status)
-      .json({ message: result.message, project: result.project });
-  } catch (error: any) {
-    res
-      .status(500)
-      .json({ message: "Error removing member", error: error.message });
+  if (getProject(req).host.equals(memberId)) {
+    throw new HttpError(400, "The project host cannot be removed");
   }
+
+  const project = await removeMemberFromProject(projectId, memberId);
+  await disconnectMemberSockets(projectId, memberId);
+  res.json({ message: "Member removed successfully", project });
 };
 
-// Task
-/**
- * Retrieve all tasks associated with a project.
- * @route GET /api/project/get-task/:projectId
- */
 export const getProjectTasksController = async (
   req: Request,
   res: Response,
 ) => {
-  try {
-    const { projectId } = req.params;
-    if (!projectId) {
-      return res.status(400).json({ message: "No projectId provided" });
-    }
-
-    const result = await getProjectTasks(projectId as string);
-
-    res.status(result.status).json({ tasks: result.tasks });
-  } catch (error: Error | any) {
-    res
-      .status(500)
-      .json({ message: "Error fetching project tasks", error: error.message });
-  }
+  const tasks = await getProjectTasks(currentProjectId(req));
+  res.json({ tasks });
 };
 
-/**
- * Create a new task within a project.
- * @route POST /api/project/create-task/:project
- */
 export const createTaskController = async (req: Request, res: Response) => {
-  try {
-    const project = getProject(req);
-    const body = req.body as CreateTaskInput;
+  const body = req.body as CreateTaskInput;
+  assertProjectMembers(req, body.userIds, "assignees");
 
-    if (!areProjectMembers(project, body.userIds)) {
-      res
-        .status(400)
-        .json({ message: "All assignees must be project members" });
-      return;
-    }
-
-    const result = await createTask(
-      body.userIds,
-      project._id.toString(),
-      body.title,
-      body.description,
-      body.startDay,
-      body.dueDay,
-      body.types,
-    );
-
-    res
-      .status(result.status)
-      .json({ message: "Create a new task", task: result.task });
-  } catch (error: Error | any) {
-    res
-      .status(500)
-      .json({ message: "Error creating task", error: error.message });
-  }
+  const task = await createTask(
+    body.userIds,
+    currentProjectId(req),
+    body.title,
+    body.description,
+    body.startDay,
+    body.dueDay,
+    body.types,
+  );
+  res.status(201).json({ message: "Create a new task", task });
 };
 
-/**
- * Update an existing task.
- * @route PUT /api/project/update-task/:taskId
- */
 export const updateTaskController = async (req: Request, res: Response) => {
-  try {
-    const project = getProject(req);
-    const taskId = req.params.taskId as string;
-    const body = req.body as UpdateTaskInput;
+  const body = req.body as UpdateTaskInput;
+  assertProjectMembers(req, body.userIds, "assignees");
 
-    if (
-      body.userIds !== undefined &&
-      !areProjectMembers(project, body.userIds)
-    ) {
-      res
-        .status(400)
-        .json({ message: "All assignees must be project members" });
-      return;
-    }
-
-    const result = await updateTask(taskId, body);
-
-    res
-      .status(result.status)
-      .json({ message: "Task updated", task: result.task });
-  } catch (error: Error | any) {
-    res
-      .status(500)
-      .json({ message: "Error updating task", error: error.message });
-  }
+  const task = await updateTask(param(req, "taskId"), body);
+  res.json({ message: "Task updated", task });
 };
 
-/**
- * Delete a specific task by ID.
- * @route DELETE /api/project/delete-task/:taskId
- */
-export const deleteTaskController = async (req: Request, res: Response) => {
-  try {
-    const { taskId } = req.params;
-    if (!taskId) {
-      return res.status(400).json({ message: "No taskId provided" });
-    }
-
-    const result = await deleteTask(taskId as string);
-    res
-      .status(result.status)
-      .json({ message: result.message, taskId: result.taskId });
-  } catch (error: Error | any) {
-    res
-      .status(500)
-      .json({ message: "Error deleting task", error: error.message });
-  }
-};
-
-/**
- * Update only the status of a specific task.
- * @route PUT /api/project/update-status/:taskId
- */
 export const updateTaskStatusController = async (
   req: Request,
   res: Response,
 ) => {
-  try {
-    const taskId = req.params.taskId as string;
-    const { status } = req.body as UpdateTaskStatusInput;
-
-    const result = await updateTaskStatus(taskId, status);
-    res.status(result.status).json({ message: "Task status updated" });
-  } catch (error) {
-    console.error("Error in updateTaskStatusController:", error);
-    res.status(500).json({ message: "Internal server error" });
-  }
+  const { status } = req.body as UpdateTaskStatusInput;
+  await updateTaskStatus(param(req, "taskId"), status);
+  res.json({ message: "Task status updated" });
 };
 
-// Meeting
-/**
- * Create a new meeting for a project.
- * @route POST /api/project/create-meeting
- */
+export const deleteTaskController = async (req: Request, res: Response) => {
+  const taskId = param(req, "taskId");
+  await deleteTask(taskId);
+  res.json({ message: "Task deleted successfully", taskId });
+};
+
 export const createMeetingController = async (req: Request, res: Response) => {
-  try {
-    const user = getCurrentUser(req);
-    const project = getProject(req);
-    const body = req.body as CreateMeetingInput;
+  const body = req.body as CreateMeetingInput;
+  assertProjectMembers(req, body.participants, "participants");
 
-    if (!areProjectMembers(project, body.participants)) {
-      res
-        .status(400)
-        .json({ message: "All participants must be project members" });
-      return;
-    }
-
-    const result = await createMeeting(
-      project._id.toString(),
-      body,
-      user._id.toString(),
-    );
-
-    res
-      .status(result.status)
-      .json({ message: "Meeting created", meeting: result.meeting });
-  } catch (error: any) {
-    res
-      .status(500)
-      .json({ message: "Error creating meeting", error: error.message });
-  }
+  const meeting = await createMeeting(
+    currentProjectId(req),
+    body,
+    currentUserId(req),
+  );
+  res.status(201).json({ message: "Meeting created", meeting });
 };
 
-/**
- * Update details of an existing meeting.
- * @route PUT /api/project/update-meeting/:meetingId
- */
 export const updateMeetingController = async (req: Request, res: Response) => {
-  try {
-    const project = getProject(req);
-    const meetingId = req.params.meetingId as string;
-    const body = req.body as UpdateMeetingInput;
+  const body = req.body as UpdateMeetingInput;
+  assertProjectMembers(req, body.participants, "participants");
 
-    if (
-      body.participants !== undefined &&
-      !areProjectMembers(project, body.participants)
-    ) {
-      res
-        .status(400)
-        .json({ message: "All participants must be project members" });
-      return;
-    }
-
-    const result = await updateMeeting(meetingId, body);
-
-    res
-      .status(result.status)
-      .json({ message: "Meeting updated", meeting: result.meeting });
-  } catch (error: any) {
-    res
-      .status(500)
-      .json({ message: "Error updating meeting", error: error.message });
-  }
+  const meeting = await updateMeeting(param(req, "meetingId"), body);
+  res.json({ message: "Meeting updated", meeting });
 };
 
-/**
- * Delete a meeting by ID.
- * @route DELETE /api/project/delete-meeting/:meetingId
- */
 export const deleteMeetingController = async (req: Request, res: Response) => {
-  try {
-    const { meetingId } = req.params as { meetingId: string };
-    const result = await deleteMeeting(meetingId);
-
-    res
-      .status(result.status)
-      .json({ message: result.message, meetingId: result.meetingId });
-  } catch (error: Error | any) {
-    res
-      .status(500)
-      .json({ message: "Error deleting meeting", error: error.message });
-  }
+  const meetingId = param(req, "meetingId");
+  await deleteMeeting(meetingId);
+  res.json({ message: "Meeting deleted successfully", meetingId });
 };
 
-/**
- * Get all meetings associated with a user.
- * @route GET /api/project/get-meetings
- */
 export const getProjectMeetingsByUserIdController = async (
   req: Request,
   res: Response,
 ) => {
-  try {
-    const user = getCurrentUser(req);
-    const userId = user._id.toString();
-
-    if (!userId) {
-      return res.status(400).json({ message: "No userId provided" });
-    }
-
-    const result = await getProjectMeetingsByUserId(userId);
-
-    if (result.status === 404) {
-      return res.status(200).json({ meetings: [] });
-    }
-
-    res.status(result.status).json({ meetings: result.meetings });
-  } catch (error: Error | any) {
-    res
-      .status(500)
-      .json({ message: "Error fetching meetings", error: error.message });
-  }
+  const meetings = await getProjectMeetingsByUserId(currentUserId(req));
+  res.json({ meetings });
 };
 
-/**
- * Get all meetings for a specific project.
- * @route GET /api/project/get-meetings-project/:projectId
- */
 export const getProjectMeetingsController = async (
   req: Request,
   res: Response,
 ) => {
-  try {
-    const { projectId } = req.params;
-    if (!projectId) {
-      return res.status(400).json({ message: "No projectId provided" });
-    }
-
-    const result = await getProjectMeetings(projectId as string);
-
-    if (result.status === 404) {
-      return res.status(200).json({ meetings: [] });
-    }
-
-    res.status(result.status).json({ meetings: result.meetings });
-  } catch (error: Error | any) {
-    res
-      .status(500)
-      .json({ message: "Error fetching meetings", error: error.message });
-  }
+  const meetings = await getProjectMeetings(currentProjectId(req));
+  res.json({ meetings });
 };

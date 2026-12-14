@@ -33,6 +33,9 @@ function MeetingPage() {
     const socketRef = useRef(null);
     const localStreamRef = useRef(null);
     const pcRef = useRef({});
+    const peerIdRef = useRef(null);
+    if (!peerIdRef.current) peerIdRef.current = crypto.randomUUID();
+    const myPeerId = peerIdRef.current;
     const navigate = useNavigate();
 
     // const server = import.meta.env.VITE_BACKEND_URL;

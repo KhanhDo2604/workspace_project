@@ -1,14 +1,19 @@
 import type { NextFunction, Request, Response } from "express";
-import type { UserDocument } from "../Models/user.model.js";
-import userModel from "../Models/user.model.js";
+import { createRemoteJWKSet, errors, jwtVerify } from "jose";
+import { z } from "zod";
+import userModel, { type UserDocument } from "../Models/user.model.js";
 
-export interface KeycloakClaims {
-  sub: string;
-  email: string;
-  preferred_username: string;
-  given_name?: string;
-  family_name?: string;
-}
+const keycloakClaimsSchema = z.object({
+  sub: z.string(),
+  email: z.string(),
+  preferred_username: z.string(),
+  given_name: z.string().optional(),
+  family_name: z.string().optional(),
+  azp: z.string(),
+  typ: z.literal("Bearer"),
+});
+
+export type KeycloakClaims = z.infer<typeof keycloakClaimsSchema>;
 
 declare global {
   namespace Express {
@@ -19,20 +24,48 @@ declare global {
   }
 }
 
-const userInfoUrl = () =>
-  `${process.env.KEYCLOAK_URL}/realms/${process.env.KEYCLOAK_REALM}/protocol/openid-connect/userinfo`;
+type Verifier = {
+  issuer: string;
+  jwks: ReturnType<typeof createRemoteJWKSet>;
+};
+
+let verifier: Verifier | undefined;
+
+const getVerifier = (): Verifier => {
+  if (!verifier) {
+    const issuer = `${process.env.KEYCLOAK_URL}/realms/${process.env.KEYCLOAK_REALM}`;
+    verifier = {
+      issuer,
+      jwks: createRemoteJWKSet(
+        new URL(`${issuer}/protocol/openid-connect/certs`),
+      ),
+    };
+  }
+  return verifier;
+};
 
 export const verifyToken = async (
   token: string,
 ): Promise<KeycloakClaims | null> => {
-  const response = await fetch(userInfoUrl(), {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const { issuer, jwks } = getVerifier();
 
-  if (!response.ok) {
-    return null;
+  try {
+    const { payload } = await jwtVerify(token, jwks, {
+      issuer,
+      algorithms: ["RS256"],
+      clockTolerance: 5,
+    });
+
+    const claims = keycloakClaimsSchema.safeParse(payload);
+    if (!claims.success || claims.data.azp !== process.env.KEYCLOAK_CLIENT_ID) {
+      return null;
+    }
+
+    return claims.data;
+  } catch (error) {
+    if (error instanceof errors.JOSEError) return null;
+    throw error;
   }
-  return (await response.json()) as KeycloakClaims;
 };
 
 export const authenticate = async (
