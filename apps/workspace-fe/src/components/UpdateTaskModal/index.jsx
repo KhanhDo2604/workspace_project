@@ -54,9 +54,7 @@ function UpdateTaskModal({ triggerBtn, currentTask }) {
      * @param {number | string | Date} time - The date value to normalize.
      * @returns {number} UNIX timestamp in seconds.
      */
-    const checkTimeType = (time) => {
-        return typeof time === 'number' ? time : new Date(time).getTime() / 1000;
-    };
+    const checkTimeType = (time) => Math.floor(typeof time === 'number' ? time : new Date(time).getTime() / 1000);
 
     /**
      * Handle task update event.

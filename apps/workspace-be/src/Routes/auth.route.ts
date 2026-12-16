@@ -9,8 +9,6 @@ authRouter.get("/", (req, res) => {
   res.json({ message: "API v1 is working!" });
 });
 
-// authRouter.get("/verify-email", confirmEmailController);
-
 //Post
 authRouter.post("/sync-user", authenticate, syncUser);
 

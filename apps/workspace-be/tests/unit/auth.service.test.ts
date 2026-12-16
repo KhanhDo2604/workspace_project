@@ -17,13 +17,13 @@ jest.mock("../../src/Models/setting.model.ts", () => {
 import settingModel from "../../src/Models/setting.model.js";
 import userModel from "../../src/Models/user.model.js";
 import {
-  synceUserOnFirstLogin,
   signout,
+  syncUserOnFirstLogin,
 } from "../../src/Services/auth.service.js";
 
 const mockUserModel = userModel as any;
 const mockSettingModel = settingModel as any;
-
+const tokenClaims = { azp: "workspace-test", typ: "Bearer" as const };
 global.fetch = jest.fn();
 
 describe("synceUserOnFirstLogin", () => {
@@ -33,6 +33,7 @@ describe("synceUserOnFirstLogin", () => {
     preferred_username: "testuser",
     given_name: "John",
     family_name: "Doe",
+    ...tokenClaims,
   };
 
   beforeEach(() => jest.clearAllMocks());
@@ -41,7 +42,7 @@ describe("synceUserOnFirstLogin", () => {
     const existingUser = { _id: "user-1", email: "test@example.com" };
     mockUserModel.findOne.mockResolvedValue(existingUser);
 
-    const result = await synceUserOnFirstLogin(mockKeycloakUser);
+    const result = await syncUserOnFirstLogin(mockKeycloakUser);
 
     expect(result.status).toBe(200);
     expect(result.data).toEqual(existingUser);
@@ -61,7 +62,7 @@ describe("synceUserOnFirstLogin", () => {
       save: jest.fn().mockResolvedValue(mockNewUser),
     }));
 
-    const result = await synceUserOnFirstLogin(mockKeycloakUser);
+    const result = await syncUserOnFirstLogin(mockKeycloakUser);
 
     expect(result.status).toBe(201);
     expect(result.data).toEqual(mockNewUser);
@@ -73,6 +74,7 @@ describe("synceUserOnFirstLogin", () => {
       sub: "kc-456",
       email: "noname@example.com",
       preferred_username: "fallback_username",
+      ...tokenClaims,
     };
 
     mockUserModel.findOne.mockResolvedValue(null);
@@ -87,7 +89,7 @@ describe("synceUserOnFirstLogin", () => {
       return { save: jest.fn().mockResolvedValue({ _id: "u1", ...args }) };
     });
 
-    await synceUserOnFirstLogin(userWithoutName);
+    await syncUserOnFirstLogin(userWithoutName);
 
     expect(capturedArgs.name).toBe("fallback_username");
   });

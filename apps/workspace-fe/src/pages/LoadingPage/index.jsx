@@ -11,37 +11,35 @@ function LoadingPage() {
     const dispatch = useDispatch();
     const navigate = useNavigate();
     const [loadingText, setLoadingText] = useState('Initializing...');
+    const [error, setError] = useState(null);
+    const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
-        if (!initialized) {
-            return;
-        }
+        if (!initialized) return;
 
         if (!keycloak.authenticated) {
             keycloak.login();
             return;
         }
 
-        const fetchUserData = async () => {
+        const loadWorkspace = async () => {
             try {
+                setError(null);
                 setLoadingText('Authenticating...');
-                await new Promise((resolve) => setTimeout(resolve, 2000)); // ✅ delay 2s để xem UI
-
-                const user = await dispatch(syncUser(keycloak.token)).unwrap();
+                const user = await dispatch(syncUser()).unwrap();
 
                 setLoadingText('Loading your workspace...');
-                await new Promise((resolve) => setTimeout(resolve, 1500)); // ✅ delay 1.5s
-
-                await dispatch(getAllProjects());
+                await dispatch(getAllProjects()).unwrap();
                 navigate(`/my-space/${user.id}`, { replace: true });
-            } catch (error) {
-                console.error('Error fetching user data:', error);
+            } catch (err) {
+                console.error('Failed to load workspace:', err);
+                setError('We could not load your workspace. Please try again.');
             }
         };
 
-        fetchUserData();
+        loadWorkspace();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [initialized, keycloak.authenticated]);
+    }, [initialized, keycloak.authenticated, attempt]);
 
     return (
         <div className="min-h-screen flex items-center justify-center" style={{ backgroundColor: '#004643' }}>
@@ -96,6 +94,19 @@ function LoadingPage() {
                     <p className="text-lg font-medium animate-pulse" style={{ color: '#abd1c6' }}>
                         {loadingText}
                     </p>
+                    {error && (
+                        <div className="flex flex-col items-center gap-3">
+                            <p className="text-white">{error}</p>
+                            <button
+                                type="button"
+                                className="rounded-lg px-4 py-2 font-medium"
+                                style={{ backgroundColor: '#f9bc60', color: '#004643' }}
+                                onClick={() => setAttempt((count) => count + 1)}
+                            >
+                                Try again
+                            </button>
+                        </div>
+                    )}
                     <div className="flex gap-1.5">
                         <span
                             className="w-1.5 h-1.5 rounded-full animate-bounce"

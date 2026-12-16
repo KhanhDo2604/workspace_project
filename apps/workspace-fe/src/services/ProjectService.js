@@ -38,11 +38,11 @@ export const createProjectService = async (title, description, color) => {
  * @param {Array} participants - Updated list of user objects.
  * @returns {Promise<Object>} Updated project data.
  */
-export const updateProjectService = async (projectId, title, description, participants) => {
+export const updateProjectService = async (projectId, title, description) => {
     try {
         const { data } = await http.put(`/api/project/update/${projectId}`, {
             title: title,
-            description: description
+            description: description,
         });
         return ProjectModel.fromObject(data.project);
     } catch (error) {

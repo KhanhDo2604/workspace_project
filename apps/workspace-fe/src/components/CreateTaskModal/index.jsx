@@ -260,7 +260,7 @@ export function CreateTaskModal({ triggerBtn, onSave }) {
                         <CalendarButton
                             value={startDate}
                             onChange={(date) => {
-                                const timestamp = date / 1000;
+                                const timestamp = Math.floor(date / 1000);
                                 if (dueDate && timestamp > dueDate) {
                                     alert('Start date cannot be after Due date');
                                     return;

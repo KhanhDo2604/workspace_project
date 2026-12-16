@@ -91,24 +91,6 @@ const authSlice = createSlice({
         });
 
         builder
-            .addCase(getUserInformation.pending, (state) => {
-                state.loading = true;
-                state.error = null;
-                state.message = null;
-            })
-            .addCase(getUserInformation.fulfilled, (state, action) => {
-                state.loading = false;
-                state.user = new UserModel(
-                    action.payload._id,
-                    action.payload.avatar,
-                    action.payload.name,
-                    action.payload.email,
-                    action.payload.keycloakId,
-                    action.payload.personalSetting,
-                );
-                state.message = null;
-            });
-        builder
             .addCase(getAllUsersTask.pending, (state) => {
                 state.loading = true;
                 state.error = null;

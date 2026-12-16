@@ -7,7 +7,7 @@ export const notFoundHandler = (_req: Request, res: Response): void => {
 
 export const errorHandler = (
   error: unknown,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction,
 ): void => {
@@ -21,6 +21,6 @@ export const errorHandler = (
     return;
   }
 
-  console.error("Unhandled error:", error);
+  req.log.error({ err: error }, "Unhandled error");
   res.status(500).json({ message: "Internal server error" });
 };

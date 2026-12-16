@@ -27,24 +27,43 @@ jobs:
       - name: Lint (turbo)
         run: npm run lint
 
-  unit-test:
-    name: Unit Tests (Backend)
+  type-check:
+    name: Type check & build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: "npm"
           cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run check-types
+      - run: npm run build --workspace=apps/workspace-be
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run Jest
-        run: npm run test
+  unit-test:
+    name: Tests (Backend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}
+      - run: npm ci
+      - run: npm run test:coverage
         working-directory: apps/workspace-be
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: apps/workspace-be/coverage/
+          retention-days: 7
 
   e2e-test:
     name: E2E Tests (Frontend)

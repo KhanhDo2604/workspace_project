@@ -122,7 +122,6 @@ jobs:
             ${{ env.REGISTRY }}/workspace-fe:latest
           build-args: |
             VITE_BACKEND_URL=${{ secrets.PROD_BACKEND_URL }}
-            VITE_WEBSOCKET_URL=${{ secrets.PROD_WEBSOCKET_URL }}
             VITE_ICE_SERVERS_URL=${{ secrets.VITE_ICE_SERVERS_URL }}
             VITE_KEYCLOAK_URL=${{ secrets.PROD_KEYCLOAK_URL }}
             VITE_KEYCLOAK_REALM=${{ secrets.KEYCLOAK_REALM }}
@@ -135,4 +134,5 @@ jobs:
           az containerapp update \
             --name workspace-fe \
             --resource-group ${{ env.RESOURCE_GROUP }} \
-            --image ${{ env.REGISTRY }}/workspace-fe:${{ github.sha }}
+            --image ${{ env.REGISTRY }}/workspace-fe:${{ github.sha }} \
+            --set-env-vars BACKEND_ORIGIN=${{ secrets.PROD_BACKEND_ORIGIN }}

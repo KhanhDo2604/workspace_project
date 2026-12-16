@@ -1,0 +1,177 @@
+name: Deploy Staging
+
+on:
+  push:
+    branches: [staging]
+
+concurrency:
+  group: deploy-staging-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ${{ secrets.ACR_NAME }}.azurecr.io
+  RESOURCE_GROUP: ${{ secrets.AZURE_RESOURCE_GROUP }}
+
+jobs:
+  changes:
+    name: Detect changed apps
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'apps/workspace-be/**'
+              - 'packages/**'
+              - 'package.json'
+              - 'package-lock.json'
+            frontend:
+              - 'apps/workspace-fe/**'
+              - 'packages/**'
+              - 'package.json'
+              - 'package-lock.json'
+
+  unit-test:
+    name: Tests (Backend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}
+      - run: npm ci
+      - run: npm run test --workspace=apps/workspace-be
+
+  deploy-backend:
+    name: Deploy Backend → Staging
+    needs: [changes, unit-test]
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Login to ACR
+        run: az acr login --name ${{ secrets.ACR_NAME }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & Push Backend
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: apps/workspace-be/Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/workspace-be:staging-${{ github.sha }}
+            ${{ env.REGISTRY }}/workspace-be:staging
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/workspace-be:staging
+          cache-to: type=inline
+
+      - name: Deploy to Container Apps
+        run: |
+          az containerapp update \
+            --name workspace-be-staging \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --image ${{ env.REGISTRY }}/workspace-be:staging-${{ github.sha }}
+
+  deploy-frontend:
+    name: Deploy Frontend → Staging
+    needs: [changes, unit-test]
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Login to ACR
+        run: az acr login --name ${{ secrets.ACR_NAME }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & Push Frontend
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: apps/workspace-fe/Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/workspace-fe:staging-${{ github.sha }}
+            ${{ env.REGISTRY }}/workspace-fe:staging
+          build-args: |
+            VITE_BACKEND_URL=${{ secrets.STAGING_BACKEND_URL }}
+            VITE_ICE_SERVERS_URL=${{ secrets.VITE_ICE_SERVERS_URL }}
+            VITE_KEYCLOAK_URL=${{ secrets.STAGING_KEYCLOAK_URL }}
+            VITE_KEYCLOAK_REALM=${{ secrets.KEYCLOAK_REALM }}
+            VITE_KEYCLOAK_CLIENT_ID=${{ secrets.KEYCLOAK_CLIENT_ID }}
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/workspace-fe:staging
+          cache-to: type=inline
+
+      - name: Deploy to Container Apps
+        run: |
+          az containerapp update \
+            --name workspace-fe-staging \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --image ${{ env.REGISTRY }}/workspace-fe:staging-${{ github.sha }} \
+            --set-env-vars BACKEND_ORIGIN=${{ secrets.STAGING_BACKEND_ORIGIN }}
+
+  e2e-test:
+    name: E2E Tests → Staging
+    needs: [deploy-backend, deploy-frontend]
+    if: ${{ !cancelled() && !failure() && vars.E2E_BASE_URL != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+        working-directory: apps/workspace-fe
+
+      - name: Run Playwright E2E
+        run: npx playwright test
+        working-directory: apps/workspace-fe
+        env:
+          BASE_URL: ${{ vars.E2E_BASE_URL }}
+          TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
+          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: apps/workspace-fe/playwright-report/
+          retention-days: 7

@@ -6,20 +6,13 @@ import {
 } from "../middleware/socket-auth.middleware.js";
 import { isMemberOfProject } from "../middleware/project-access.middleware.js";
 
-/**
- * Global in-memory state tracking all active users.
- * Each user is represented by an object containing their socket ID, name, and room.
- */
-const usersState = {
-  users: [] as any[],
-  /**
-   * Updates the list of active users.
-   * @param newUsersArray - The new array of active user objects.
-   */
-  setUsers(newUsersArray: any[]) {
-    this.users = newUsersArray;
-  },
-};
+interface ActiveUser {
+  id: string;
+  name: string;
+  room: string;
+}
+
+const activeUsers = new Map<string, ActiveUser>();
 
 /**
  * Registers all Socket.IO event listeners related to chat functionality.
@@ -119,57 +112,29 @@ export function getChatInProject(projectId: string) {
 }
 
 // Builds a chat message object.
-function buildMsg(
-  userId = "",
-  projectId = "",
-  avatar = "",
-  name = "",
-  text = "",
-  createdAt = 0,
-) {
-  return {
-    userId: userId,
-    projectId: projectId,
-    avatar: avatar,
-    name: name,
-    text: text,
-    createdAt: createdAt,
-  };
-}
+const buildMsg = (
+  userId: string,
+  projectId: string,
+  avatar: string,
+  name: string,
+  text: string,
+  createdAt: number,
+) => ({ userId, projectId, avatar, name, text, createdAt });
 
-/**
- * Adds or updates a user in the active user list.
- * @param id - Socket ID of the user.
- * @param name - Display name.
- * @param room - Room identifier.
- * @returns The activated user object.
- */
-function activateUser(id: string, name: string, room: string) {
+function activateUser(id: string, name: string, room: string): ActiveUser {
   const user = { id, name, room };
-  usersState.setUsers([...usersState.users.filter((u) => u.id !== id), user]);
+  activeUsers.set(id, user);
   return user;
 }
 
-/**
- * Removes a user from the active user list.
- * @param id - Socket ID of the user.
- */
-function userLeavesApp(id: string) {
-  usersState.setUsers(usersState.users.filter((u) => u.id !== id));
+function userLeavesApp(id: string): void {
+  activeUsers.delete(id);
 }
 
-/**
- * Retrieves a single user by socket ID.
- * @param id - Socket ID.
- */
-function getUser(id: string) {
-  return usersState.users.find((u) => u.id === id);
+function getUser(id: string): ActiveUser | undefined {
+  return activeUsers.get(id);
 }
 
-/**
- * Retrieves all users currently in a specific room.
- * @param room - Room identifier.
- */
-function getUsersInRoom(room: string) {
-  return usersState.users.filter((u) => u.room === room);
+function getUsersInRoom(room: string): ActiveUser[] {
+  return [...activeUsers.values()].filter((user) => user.room === room);
 }

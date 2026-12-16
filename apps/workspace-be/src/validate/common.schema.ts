@@ -3,7 +3,7 @@ import { z } from "zod";
 export const objectIdSchema = z
   .string()
   .regex(/^[0-9a-fA-F]{24}$/, "Invalid id");
-export const timestampSchema = z.number().nonnegative();
+export const timestampSchema = z.number().int().nonnegative();
 export const titleSchema = z
   .string()
   .trim()
